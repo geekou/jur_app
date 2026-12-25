@@ -32,6 +32,11 @@ set(CMAKE_CXX_FLAGS_PROFILE "${CMAKE_CXX_FLAGS_RELEASE}")
 # Use Unicode for all projects.
 add_definitions(-DUNICODE -D_UNICODE)
 
+# path_provider_android brings JNI in as a transitive dependency. Juriona uses
+# path_provider's Windows implementation and never loads a JVM on Windows, so
+# keep CMake from linking the optional JNI FFI plugin into the desktop app.
+set(CMAKE_DISABLE_FIND_PACKAGE_JNI TRUE)
+
 # Compilation settings that should be applied to most targets.
 #
 # Be cautious about adding new options here, as plugins use this function by
