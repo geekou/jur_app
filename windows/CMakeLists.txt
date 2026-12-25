@@ -62,10 +62,12 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
-# Use standard C++/WinRT coroutines: MSVC 19.52 rejects <experimental/coroutine>
-# when flutter_local_notifications_windows 1.0.3 builds as C++17 (STL1011).
+# MSVC 19.52 rejects the plugin's <experimental/coroutine> include by default.
+# Keep C++17 for flutter_local_notifications_windows 1.0.3, which uses ATL
+# conversions that fail to compile as C++20, and silence this deprecation error.
 if(TARGET flutter_local_notifications_windows)
-  target_compile_features(flutter_local_notifications_windows PRIVATE cxx_std_20)
+  target_compile_definitions(flutter_local_notifications_windows PRIVATE
+    _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
 endif()
 
 # === Installation ===
