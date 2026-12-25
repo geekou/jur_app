@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Juriona
+Name[zh_CN]=智律通
+Exec=juriona
+Icon=com.geekou.juriona
+Categories=Office;
+Terminal=false
+StartupWMClass=com.geekou.juriona

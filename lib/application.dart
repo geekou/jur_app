@@ -1,0 +1,145 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:prism_ui/prism_ui.dart';
+import 'package:prism_ui/icons/icons.dart';
+import 'package:file_selector/file_selector.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'models/conversations.dart';
+import 'core/api.dart';
+import 'models/mail.dart';
+export 'core/api.dart';
+part 'l10n/strings.dart';
+part 'ui/glyphs.dart';
+part 'widgets/common.dart';
+part 'widgets/editor.dart';
+part 'pages/auth.dart';
+part 'pages/shell.dart';
+part 'views/home.dart';
+part 'features/cases.dart';
+part 'views/office.dart';
+part 'pages/profile.dart';
+part 'features/mail.dart';
+part 'features/ai.dart';
+part 'features/history.dart';
+part 'views/calculation.dart';
+part 'widgets/month.dart';
+part 'features/assistance.dart';
+
+class JurionaApp extends StatefulWidget {
+  const JurionaApp({super.key, required this.api, this.mobile});
+  final JurionaApi api;
+  final bool? mobile;
+  @override
+  State<JurionaApp> createState() => _AppState();
+}
+
+class _AppState extends State<JurionaApp> {
+  final ocrJobs = <String, String>{};
+  Json? user;
+  bool loading = true;
+  String? warning;
+  int session = 0;
+  @override
+  void initState() {
+    super.initState();
+    widget.api.onExpired = () {
+      if (mounted) {
+        setState(() {
+          ocrJobs.clear();
+          session++;
+          user = null;
+          warning = null;
+        });
+      }
+    };
+    restore();
+  }
+
+  Future<void> restore() async {
+    try {
+      user = await widget.api.restore();
+    } catch (e) {
+      warning = explain(e);
+    }
+    if (mounted) {
+      setState(() => loading = false);
+    }
+  }
+
+  void update(Json next) {
+    if (mounted && user?['id'] == next['id']) {
+      setState(() => user = next);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.api.onExpired = null;
+    super.dispose();
+  }
+
+  ThemeData palette(Brightness brightness) => ThemeData(
+    colorScheme: ColorScheme.fromSeed(
+      seedColor: gold,
+      brightness: brightness,
+      style: ColorStyle.tinted,
+    ),
+  );
+  @override
+  Widget build(BuildContext context) => PrismApp(
+    key: ValueKey(session),
+    debugShowCheckedModeBanner: false,
+    title: '智律通',
+    theme: palette(Brightness.light),
+    darkTheme: palette(Brightness.dark),
+    themeMode: ThemeMode.system,
+    locale: const Locale('zh', 'CN'),
+    localizationsDelegates: const [
+      Strings.delegate,
+      GlobalWidgetsLocalizations.delegate,
+    ],
+    supportedLocales: const [Locale('zh', 'CN')],
+    builder: (c, child) => ViewScope(
+      size: MediaQuery.sizeOf(c),
+      isMobile: widget.mobile ?? (Platform.isAndroid || Platform.isIOS),
+      child: child!,
+    ),
+    home: loading
+        ? Builder(
+            builder: (c) => screen(
+              c,
+              Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const BrandMark(96),
+                    gap,
+                    Text('智律通', style: AppTextStyle.title1.of(c)),
+                    gap,
+                    const ActivityIndicator(),
+                  ],
+                ),
+              ),
+            ),
+          )
+        : user == null
+        ? AuthPage(
+            widget.api,
+            (x) => setState(() => user = x),
+            warning: warning,
+          )
+        : AppShell(widget.api, user!),
+  );
+}

@@ -1,0 +1,244 @@
+part of '../application.dart';
+
+const kinds = {
+  'litigation': '诉讼',
+  'consultation': '咨询',
+  'preservation': '保全',
+  'filing': '立案',
+  'other': '其他',
+};
+const stages = {
+  'intake': '接案',
+  'preparation': '准备',
+  'trial': '审理',
+  'execution': '执行',
+  'closed': '已结案',
+};
+const statuses = {'pending': '待处理', 'completed': '已完成', 'cancelled': '已取消'};
+
+class Field {
+  const Field(
+    this.id,
+    this.label, {
+    this.required = false,
+    this.secret = false,
+    this.lines = 1,
+    this.choices,
+    this.hint,
+    this.initial = '',
+    this.date = false,
+    this.instant = false,
+  });
+  final String id, label, initial;
+  final bool required, secret, date, instant;
+  final int lines;
+  final Map<String, String>? choices;
+  final String? hint;
+}
+
+Widget input(
+  BuildContext c,
+  Field f,
+  TextEditingController controller, {
+  bool enabled = true,
+}) => Padding(
+  padding: const EdgeInsets.only(bottom: 15),
+  child: Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text(
+        '${f.label}${f.required ? ' *' : ''}',
+        style: AppTextStyle.footnote.of(c, emphasized: true),
+      ),
+      const SizedBox(height: 6),
+      TextField(
+        enabled: enabled,
+        controller: controller,
+        obscureText: f.secret,
+        maxLines: f.lines,
+        autocorrect: false,
+        enableSuggestions: !f.secret,
+        decoration: InputDecoration(
+          hintText:
+              f.hint ??
+              (f.instant
+                  ? 'YYYY-MM-DD HH:mm'
+                  : f.date
+                  ? 'YYYY-MM-DD'
+                  : f.label),
+          filled: true,
+          fillColor: SurfaceLevel.block.colorOf(c.colorScheme),
+        ),
+      ),
+    ],
+  ),
+);
+Future<bool> edit(
+  BuildContext c,
+  String title,
+  List<Field> fields,
+  Future<void> Function(Json) save, {
+  Json initial = const {},
+  String? note,
+  String submit = '保存',
+}) async =>
+    await showPage<bool>(
+      c,
+      title,
+      Editor(fields, save, initial, note, submit),
+    ) ??
+    false;
+
+class Editor extends StatefulWidget {
+  const Editor(
+    this.fields,
+    this.save,
+    this.initial,
+    this.note,
+    this.submit, {
+    super.key,
+  });
+  final List<Field> fields;
+  final Future<void> Function(Json) save;
+  final Json initial;
+  final String? note;
+  final String submit;
+  @override
+  State<Editor> createState() => _EditorState();
+}
+
+class _EditorState extends State<Editor> {
+  late final values = {
+    for (final f in widget.fields)
+      f.id: TextEditingController(
+        text: widget.initial[f.id]?.toString() ?? f.initial,
+      ),
+  };
+  bool busy = false;
+  String? error;
+  @override
+  void dispose() {
+    for (final v in values.values) {
+      v.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> submit() async {
+    if (busy) {
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final body = <String, dynamic>{};
+      for (final f in widget.fields) {
+        var v = values[f.id]!.text;
+        if (!f.secret) {
+          v = v.trim();
+        }
+        if (f.required && v.trim().isEmpty) {
+          throw Failure('请填写${f.label}');
+        }
+        if (v.isNotEmpty && (f.instant || f.date)) {
+          final d = DateTime.tryParse(v);
+          if (d == null ||
+              (f.instant ? timeOf(v) : day(d)) != v ||
+              v.length != (f.instant ? 16 : 10)) {
+            throw Failure('请检查${f.label}格式');
+          }
+          if (f.instant) {
+            v = d.toUtc().toIso8601String();
+          }
+        }
+        if (v.isNotEmpty ||
+            (!f.secret &&
+                !f.instant &&
+                !f.date &&
+                widget.initial.containsKey(f.id))) {
+          body[f.id] = v;
+        }
+      }
+      await widget.save(body);
+      if (mounted) {
+        Navigator.pop(context, true);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          error = explain(e);
+          busy = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !busy,
+    child: Align(
+      alignment: Alignment.topCenter,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 570),
+          child: panel(
+            context,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (widget.note != null) ...[muted(context, widget.note!), gap],
+                for (final f in widget.fields)
+                  if (f.choices == null)
+                    input(context, f, values[f.id]!, enabled: !busy)
+                  else ...[
+                    muted(context, f.label),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final x in f.choices!.entries)
+                          if (values[f.id]!.text == x.key)
+                            FilledButton(
+                              onPressed: busy
+                                  ? null
+                                  : () => setState(
+                                      () => values[f.id]!.text = x.key,
+                                    ),
+                              child: Text(x.value),
+                            )
+                          else
+                            OutlinedButton(
+                              onPressed: busy
+                                  ? null
+                                  : () => setState(
+                                      () => values[f.id]!.text = x.key,
+                                    ),
+                              child: Text(x.value),
+                            ),
+                      ],
+                    ),
+                    gap,
+                  ],
+                if (error != null) ...[
+                  Text(
+                    error!,
+                    style: TextStyle(color: context.colorScheme.error),
+                  ),
+                  gap,
+                ],
+                FilledButton(
+                  onPressed: busy ? null : submit,
+                  child: busy ? const ActivityIndicator() : Text(widget.submit),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}

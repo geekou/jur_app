@@ -1,0 +1,23 @@
+# 智律通 Juriona
+
+面向 [Juriona](https://github.com/geekou/juriona) 的 Flutter 客户端。使用 Flutter 3.50.3、Prism UI 0.2.0。运行 `flutter pub get`、`flutter test`、`flutter analyze`，再用 `flutter run -d linux` 或对应设备启动。Linux 需要 GTK3、libsecret 开发包及已解锁的系统密钥环，Windows 需要 Visual Studio 桌面 C++ 工具链，苹果平台需要 Xcode 和签名，Android 需要 Android SDK。发布前请确认 Prism UI 的 GPL-3.0 许可义务。
+
+登录页填写受信任的 HTTPS 服务地址，支持反代路径，可省略 `/api/v1`。安卓模拟器调试宿主机可填写 `http://10.0.2.2:9852`。明文连接仅用于调试，凭据配置要求 HTTPS。使用管理员签发的邮箱邀请码注册。启动后端 Worker 以处理文件扫描及 Agent 运行。
+
+`lib/core` 负责网络和令牌轮换，`pages` 放平台框架、登录及个人中心，`views` 放工作台等业务视图，`features` 放案件及 AI，`ui`、`widgets`、`l10n` 放图标、共享组件和中文文案。移动端用底部导航与左抽屉；桌面按可用空间折叠侧栏、切换案件分栏。普通聊天通过 POST 流式接收回复，Agent 通过 SSE 接收结果；后端未提供 Agent 历史消息列表，仅保留当前登录期间的本地展示。AI 内容及工具结果请由律师复核。
+
+## 邮件与会话
+
+「我的 → 设置」中配置邮箱授权码。在「我的邮箱」中先保存草稿，再从「草稿与发送」添加已通过扫描、有权限的案件文档。当前接口未返回已有附件清单，也不支持单独移除附件。无法确认历史附件时请新建草稿。发送状态为待核实时，先通过邮箱核实，标记已发送只更新状态。
+
+在 AI 页点击模式按钮切换普通对话和 Agent，左上角打开会话列表。普通对话支持重命名和删除。新 Agent 会话可选择关联案件；首次发送后要切换案件请新建会话。不同模式与会话的输入草稿仅保留在本次登录的内存中。
+
+## 图标和持续集成
+
+`assets_source/icon.jpg` 为提供的图标原图，Linux 上可通过 `python3 tool/icons.py` 重新生成各尺寸资源（需 GdkPixbuf）。Linux 桌面菜单集成需要把包内 share 目录下的图标和 desktop 文件安装至相应 XDG 路径，并让 `juriona` 可执行文件在 PATH 中可用。
+
+GitHub Actions 对拉取请求执行分析与测试。手动触发或推送 v 开头的标签后分别生成五端测试产物，保存在 Actions Artifacts。Android 沿用 Flutter 模板测试签名，iOS 为未签名应用包，macOS 未公证。上架或正式分发前需自行配置签名及相应证书。
+
+## 使用提示
+
+在「日程待办」点击日期筛选，点击同一天取消。文书模板可编辑副本，保存为本人主办案件中的私人 TXT 文件。案件材料支持常用图片和 UTF-8 文本预览，限 12 MiB。OCR 和录音转写需确认外发并启动后端 Worker。普通聊天断线后核对已保存记录，不自动重发。AI 提案必须手动复核后才写入。

@@ -1,0 +1,30 @@
+name: juriona
+description: 智律通 Juriona 五端律师办案客户端
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.3
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  prism_ui: 0.2.0
+  flutter_local_notifications: ^19.5.0
+  dio: ^5.11.1
+  flutter_secure_storage: ^9.2.4
+  file_selector: ^1.0.3
+  url_launcher: ^6.3.2
+  path_provider: ^2.1.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+
+flutter:
+  assets:
+    - assets/images/juriona.png
