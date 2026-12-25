@@ -62,6 +62,11 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# Use standard C++/WinRT coroutines: MSVC 19.52 rejects <experimental/coroutine>
+# when flutter_local_notifications_windows 1.0.3 builds as C++17 (STL1011).
+if(TARGET flutter_local_notifications_windows)
+  target_compile_features(flutter_local_notifications_windows PRIVATE cxx_std_20)
+endif()
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can

@@ -36,7 +36,7 @@ jobs:
           - target: windows
             runner: windows-latest
             command: flutter build windows --release --no-pub
-            output: build/windows/x64/runner/Release/
+            output: juriona-windows.zip
           - target: ios
             runner: macos-latest
             command: flutter build ios --release --no-codesign --no-pub
@@ -85,8 +85,28 @@ jobs:
         run: ditto -c -k --keepParent build/ios/iphoneos/Runner.app juriona-ios.zip
       - if: matrix.target == 'macos'
         run: ditto -c -k --keepParent build/macos/Build/Products/Release/juriona.app juriona-macos.zip
+      - if: matrix.target == 'windows'
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath juriona-windows.zip
       - uses: actions/upload-artifact@v4
         with:
           name: juriona-${{ matrix.target }}
           path: ${{ matrix.output }}
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: juriona-*
+          path: release-assets
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*
