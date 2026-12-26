@@ -37,7 +37,7 @@ void main() {
     t.widget<NavigationDock>(find.byType(NavigationDock)).onSelected(2);
     await t.pumpAndSettle();
     await t.enterText(find.byType(EditableText).last, '普通问题');
-    await t.tap(find.bySemanticsLabel('切换到Agent'));
+    await t.tap(find.bySemanticsLabel('切换到工作'));
     await t.pumpAndSettle();
     expect(find.text('普通问题'), findsNothing);
     await t.tap(find.text('关联案件'));
@@ -200,9 +200,11 @@ void main() {
       go(mobile ? 2 : 6);
       await t.pumpAndSettle();
       if (mobile) {
-        await t.tap(find.bySemanticsLabel('切换到Agent'));
+        await t.tap(find.bySemanticsLabel('切换到工作'));
         await t.pumpAndSettle();
         expect(find.text('模型'), findsOneWidget);
+        await t.drag(find.text('需要我协助处理什么？'), const Offset(-120, 0));
+        await t.pumpAndSettle();
       } else {
         await t.tap(find.text('AI 对话').last);
         await t.pumpAndSettle();

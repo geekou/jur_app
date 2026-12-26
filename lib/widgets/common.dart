@@ -275,32 +275,54 @@ class _LookupState extends State<Lookup> {
   );
 }
 
-Future<T?> drawer<T>(BuildContext c, Widget child) => showGeneralDialog<T>(
-  context: c,
-  barrierDismissible: true,
-  barrierLabel: '收起菜单',
-  barrierColor: c.colorScheme.modalScrim,
-  transitionDuration: const Duration(milliseconds: 240),
-  transitionBuilder: (_, a, _, w) => SlideTransition(
-    position: Tween(
-      begin: const Offset(-1, 0),
-      end: Offset.zero,
-    ).animate(CurvedAnimation(parent: a, curve: Easing.standard)),
-    child: w,
-  ),
-  pageBuilder: (ctx, _, _) => Align(
-    alignment: Alignment.centerLeft,
-    child: SizedBox(
-      width: math.min(316, MediaQuery.sizeOf(ctx).width * .84),
-      height: double.infinity,
-      child: Surface(
-        color: SurfaceLevel.page.colorOf(ctx.colorScheme),
-        shape: AppShape.xl,
-        child: SafeArea(child: child),
-      ),
+Future<T?> drawer<T>(BuildContext c, Widget child) {
+  final mobile = ViewScope.isMobileOf(c);
+  return showGeneralDialog<T>(
+    context: c,
+    barrierDismissible: true,
+    barrierLabel: '收起菜单',
+    barrierColor: c.colorScheme.modalScrim,
+    transitionDuration: const Duration(milliseconds: 240),
+    transitionBuilder: (_, a, _, w) => SlideTransition(
+      position: Tween(
+        begin: const Offset(-1, 0),
+        end: Offset.zero,
+      ).animate(CurvedAnimation(parent: a, curve: Easing.standard)),
+      child: w,
     ),
-  ),
-);
+    pageBuilder: (ctx, _, _) {
+      final colors = ctx.colorScheme;
+      final panel = Align(
+        alignment: Alignment.centerLeft,
+        child: SizedBox(
+          width: math.min(316, MediaQuery.sizeOf(ctx).width * .84),
+          height: double.infinity,
+          child: Surface(
+            color:
+                (mobile ? SurfaceLevel.floatingOf(colors) : SurfaceLevel.page)
+                    .colorOf(colors),
+            shape: mobile
+                ? AppShape.xl.copyWith(
+                    side: BorderSide(color: colors.outlineVariant),
+                  )
+                : AppShape.xl,
+            clipBehavior: mobile ? Clip.antiAlias : Clip.none,
+            child: mobile ? child : SafeArea(child: child),
+          ),
+        ),
+      );
+      return mobile
+          ? SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: panel,
+              ),
+            )
+          : panel;
+    },
+  );
+}
+
 Widget menuBody(BuildContext c, String title, List<Widget> children) => Column(
   children: [
     bar(

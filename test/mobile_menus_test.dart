@@ -14,13 +14,20 @@ class _HistoryApi extends Stub {
   String? title = '合同咨询';
   final changes = <String>[];
   String? pinnedAt;
+  String updatedAt = '2027-01-09T08:00:00Z';
   bool second = true;
 
   @override
   Future<List<Json>> items(String path, [Json? query]) async {
     if (path == sessionPath) {
       return [
-        if (title != null) {'id': 'c1', 'title': title, 'pinnedAt': pinnedAt},
+        if (title != null)
+          {
+            'id': 'c1',
+            'title': title,
+            'pinnedAt': pinnedAt,
+            'updatedAt': updatedAt,
+          },
         if (multiple && second)
           {'id': 'c2', 'title': '最近会话', 'updatedAt': '2027-01-10T08:00:00Z'},
       ];
@@ -67,8 +74,13 @@ class _HistoryApi extends Stub {
       pinnedAt = data['pinned'] == true ? '2027-01-11T08:00:00Z' : null;
       return {'pinnedAt': pinnedAt};
     }
-    title = method == 'DELETE' ? null : (data as Json)['title'];
-    return <String, dynamic>{};
+    if (method == 'DELETE') {
+      title = null;
+      return null;
+    }
+    title = (data as Json)['title'];
+    updatedAt = '2027-01-11T08:00:00Z';
+    return {'title': title, 'updatedAt': updatedAt};
   }
 }
 
@@ -98,6 +110,62 @@ Finder item(String name) =>
     find.descendant(of: find.byType(PopupMenu), matching: find.text(name));
 
 void main() {
+  testWidgets('历史会话重命名后采用服务器新时间并立即重新排序', (t) async {
+    final api = _HistoryApi(multiple: true);
+    await start(t, api: api);
+    t.widget<NavigationDock>(find.byType(NavigationDock)).onSelected(2);
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('历史会话'));
+    await t.pumpAndSettle();
+    expect(
+      t.getCenter(find.text('合同咨询')).dy,
+      greaterThan(t.getCenter(find.text('最近会话')).dy),
+    );
+    await t.tap(find.byTooltip('管理 合同咨询'));
+    await t.pumpAndSettle();
+    await t.tap(item('重命名'));
+    await t.pumpAndSettle();
+    await t.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(EditableText),
+      ),
+      '新标题',
+    );
+    await t.tap(find.text('保存'));
+    await t.pumpAndSettle();
+    expect(api.changes, ['PATCH']);
+    expect(
+      t.getCenter(find.text('新标题')).dy,
+      lessThan(t.getCenter(find.text('最近会话')).dy),
+    );
+  });
+
+  testWidgets('手机历史抽屉的外框在系统安全区内，上下均有留白', (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.padding = const FakeViewPadding(top: 44, bottom: 34);
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.view.resetPadding);
+    await start(t);
+    t.widget<NavigationDock>(find.byType(NavigationDock)).onSelected(2);
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('历史会话'));
+    await t.pumpAndSettle();
+
+    final history = find.byType(ConversationHistory);
+    final panel = find
+        .ancestor(of: history, matching: find.byType(Surface))
+        .first;
+    final bounds = t.getRect(panel);
+    expect(bounds.top, 44 + 12);
+    expect(bounds.bottom, 812 - 34 - 12);
+    expect(t.widget<Surface>(panel).clipBehavior, Clip.antiAlias);
+
+    await t.tapAt(Offset(bounds.center.dx, bounds.top - 4));
+    await t.pumpAndSettle();
+    expect(history, findsNothing);
+  });
+
   testWidgets('历史左侧抽屉可置顶，并多选删除会话', (t) async {
     final api = _HistoryApi(multiple: true);
     await start(t, api: api);
@@ -180,7 +248,7 @@ void main() {
       t.widget<NavigationDock>(find.byType(NavigationDock)).onSelected(2);
       await t.pumpAndSettle();
       if (agent) {
-        await t.tap(find.bySemanticsLabel('切换到Agent'));
+        await t.tap(find.bySemanticsLabel('切换到工作'));
         await t.pumpAndSettle();
       }
       await t.enterText(find.byType(EditableText).last, '保留的草稿');

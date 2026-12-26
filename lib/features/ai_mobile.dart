@@ -17,6 +17,12 @@ const _chatGlyph = Glyph([
   ),
   GlyphPath('M7 9H17M7 12H14', role: GlyphRole.line),
 ]);
+const _thinkingGlyph = Glyph([
+  GlyphPath(
+    'M9 18V16Q9 15 7.5 13.5Q6 12 6 9A6 6 0 0 1 18 9Q18 12 16.5 13.5Q15 15 15 16V18ZM10 21H14',
+    role: GlyphRole.line,
+  ),
+]);
 const _webGlyph = Glyph([
   GlyphCircle(12, 12, 9, role: GlyphRole.line),
   GlyphPath(
@@ -222,7 +228,21 @@ extension _MobileAi on _AiState {
               ),
             ),
           ),
-        Expanded(child: messages.isEmpty ? mobileWelcome() : mobileMessages()),
+        Expanded(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onHorizontalDragDown: (details) {
+              messageDragStart = details.globalPosition.dx;
+            },
+            onHorizontalDragEnd: (details) {
+              final dx = details.globalPosition.dx - messageDragStart;
+              if (dx.abs() < 56 || widget.onMobileSwipe == null) return;
+              FocusScope.of(c).unfocus();
+              widget.onMobileSwipe!(dx < 0);
+            },
+            child: messages.isEmpty ? mobileWelcome() : mobileMessages(),
+          ),
+        ),
         if (error != null && !compact)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
@@ -239,13 +259,15 @@ extension _MobileAi on _AiState {
             ),
           ),
         Padding(
+          // Keep the editor mounted when the keyboard hides adjacent rows.
+          key: const ValueKey('ai-composer'),
           padding: EdgeInsets.fromLTRB(12, 4, 12, compact ? 4 : 8),
           child: mobileComposer(compact: compact),
         ),
         if (!keyboard)
           Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: muted(c, 'AI 生成，待律师复核'),
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+            child: _aiDisclaimer(c),
           ),
       ],
     );
@@ -253,6 +275,7 @@ extension _MobileAi on _AiState {
 
   Widget mobileWelcome() {
     final c = context;
+    final name = (apiUser(c)['displayName'] as String? ?? '').trim();
     final suggestions = agent
         ? const {
             '整理案件时间线': '请按日期整理案件时间线，并指出需要补充核实的事实。',
@@ -274,13 +297,20 @@ extension _MobileAi on _AiState {
           child: Column(
             key: ValueKey(agent),
             children: [
-              GlyphIcon(aiIcon, size: 40, color: c.colorScheme.primary),
-              gap,
+              if (agent) ...[
+                GlyphIcon(aiIcon, size: 40, color: c.colorScheme.primary),
+                gap,
+              ],
               Text(
-                agent ? '需要我协助处理什么？' : '今天想咨询什么？',
+                agent
+                    ? '需要我协助处理什么？'
+                    : name.isEmpty
+                    ? '你好'
+                    : '你好，$name',
                 style: AppTextStyle.title2.of(c, emphasized: true),
                 textAlign: TextAlign.center,
               ),
+              if (!agent) ...[const SizedBox(height: 4), muted(c, '今天想咨询什么？')],
               gap,
               Wrap(
                 alignment: WrapAlignment.center,
@@ -595,15 +625,26 @@ extension _MobileAi on _AiState {
                       spacing: 6,
                       children: agent
                           ? [
-                              Chip(
-                                label: switch (draft.model) {
-                                  'deepseek-flash' => '模型：Flash',
-                                  'deepseek-v4-pro' => '模型：Pro',
-                                  final model? =>
-                                    '模型：${String.fromCharCodes(model.runes.take(10))}',
-                                  null => '模型',
-                                },
-                                onPressed: locked ? null : showModel,
+                              PopupAnchor(
+                                targetBuilder: (open) => Chip(
+                                  label: switch (draft.model) {
+                                    'deepseek-flash' => '模型：Flash',
+                                    'deepseek-v4-pro' => '模型：Pro',
+                                    final model? =>
+                                      '模型：${String.fromCharCodes(model.runes.take(10))}',
+                                    null => '模型',
+                                  },
+                                  onPressed: locked ? null : open,
+                                ),
+                                popupBuilder: (_) => _AiModelMenu(
+                                  api: api,
+                                  selected: draft.model,
+                                  onSelected: (model) {
+                                    if (mounted) {
+                                      updateMobile(() => draft.model = model);
+                                    }
+                                  },
+                                ),
                               ),
                               PopupAnchor(
                                 targetBuilder: (open) => Chip(
@@ -635,7 +676,7 @@ extension _MobileAi on _AiState {
                           : [
                               _AiComposerOption(
                                 label: '深度思考',
-                                glyph: aiIcon,
+                                glyph: _thinkingGlyph,
                                 selected: draft.thinking == 'high',
                                 onPressed: locked
                                     ? null
@@ -690,43 +731,6 @@ extension _MobileAi on _AiState {
     );
   }
 
-  void showModel() => guard(context, () async {
-    final c = context;
-    final draft = mobileDraft;
-    final model = await showSheet<String>(
-      context: c,
-      builder: (_) => Remote(
-        () => api.get('/ai/models'),
-        (ctx, profile, _) => SizedBox(
-          height: math.min(440, MediaQuery.sizeOf(ctx).height * .65),
-          child: page([
-            heading(ctx, 'Agent 模型'),
-            tile(
-              ctx,
-              '账号默认',
-              sub: profile['defaultModel']?.toString(),
-              selected: draft.model == null,
-              tap: () => Navigator.pop(ctx, ''),
-            ),
-            for (final option
-                in (profile['items'] as List? ?? const []).whereType<Map>())
-              if (option['id'] case final String id)
-                tile(
-                  ctx,
-                  id,
-                  sub: option['attachments'] == true ? '支持临时附件' : null,
-                  selected: draft.model == id,
-                  tap: () => Navigator.pop(ctx, id),
-                ),
-          ]),
-        ),
-      ),
-    );
-    if (mounted && model != null) {
-      updateMobile(() => draft.model = model.isEmpty ? null : model);
-    }
-  });
-
   void expandComposer() async {
     final result = await showPage<String>(
       context,
@@ -735,6 +739,78 @@ extension _MobileAi on _AiState {
     );
     if (mounted && result != null) fillComposer(result);
   }
+}
+
+class _AiModelMenu extends StatefulWidget {
+  const _AiModelMenu({
+    required this.api,
+    required this.selected,
+    required this.onSelected,
+  });
+  final JurionaApi api;
+  final String? selected;
+  final ValueChanged<String?> onSelected;
+
+  @override
+  State<_AiModelMenu> createState() => _AiModelMenuState();
+}
+
+class _AiModelMenuState extends State<_AiModelMenu> {
+  late Future<Json> models = widget.api.get('/ai/models');
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Json>(
+    future: models,
+    builder: (_, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) {
+        return const PopupMenu(items: [PopupMenuItem(label: '正在加载模型…')]);
+      }
+      if (snapshot.hasError) {
+        final error = snapshot.error!;
+        return PopupMenu(
+          items: [
+            PopupMenuItem(
+              label: '无法加载模型',
+              subtitle:
+                  error is DioException && error.response?.statusCode == 404
+                  ? '当前后端未提供模型列表接口'
+                  : explain(error),
+            ),
+            PopupMenuItem(
+              label: '重试',
+              glyph: refreshIcon,
+              keepsOpen: true,
+              onPressed: () {
+                setState(() {
+                  models = widget.api.get('/ai/models');
+                });
+              },
+            ),
+          ],
+        );
+      }
+      final profile = snapshot.requireData;
+      return PopupMenu(
+        items: [
+          PopupMenuItem(
+            label: '账号默认',
+            subtitle: profile['defaultModel']?.toString(),
+            checked: widget.selected == null,
+            onPressed: () => widget.onSelected(null),
+          ),
+          for (final option
+              in (profile['items'] as List? ?? const []).whereType<Map>())
+            if (option['id'] case final String id)
+              PopupMenuItem(
+                label: id,
+                subtitle: option['attachments'] == true ? '支持临时附件' : null,
+                checked: widget.selected == id,
+                onPressed: () => widget.onSelected(id),
+              ),
+        ],
+      );
+    },
+  );
 }
 
 class _AiModeSwitch extends StatelessWidget {
@@ -756,7 +832,7 @@ class _AiModeSwitch extends StatelessWidget {
             children: [
               for (final (mode, name, glyph) in const [
                 (false, '对话', _chatGlyph),
-                (true, 'Agent', aiIcon),
+                (true, '工作', caseIcon),
               ])
                 Expanded(
                   flex: mode == agent ? 2 : 1,

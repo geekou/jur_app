@@ -64,12 +64,26 @@ class _HistoryState extends State<ConversationHistory> {
         if ((b['title'] as String).runes.length > 120) {
           throw const Failure('对话名称不能超过 120 个字符');
         }
-        await widget.api.request('PATCH', '$path/${row['id']}', data: b);
-        row['title'] = b['title'];
+        await saveTitle(row, b['title'] as String);
       },
       initial: row,
     );
     if (changed && mounted) setState(() {});
+  }
+
+  Future<void> saveTitle(Json row, String title) async {
+    final result = await widget.api.request(
+      'PATCH',
+      '$path/${row['id']}',
+      data: {'title': title},
+    );
+    if (!mounted) return;
+    row['title'] = title;
+    if (result is Map && result['updatedAt'] is String) {
+      row['updatedAt'] = result['updatedAt'];
+      // Renaming can move a row ahead of the current pagination offset.
+      if (more) offset = 0;
+    }
   }
 
   Future<void> remove(Json row) async {
@@ -248,17 +262,13 @@ class _HistoryState extends State<ConversationHistory> {
     if (editing || loading) return;
     setState(() => editing = true);
     try {
-      final title = await showFloatingDialog<String>(
+      await showFloatingDialog<String>(
         context: context,
-        child: _RenameConversationDialog(titleOf(row), (title) async {
-          await widget.api.request(
-            'PATCH',
-            '$path/${row['id']}',
-            data: {'title': title},
-          );
-        }),
+        child: _RenameConversationDialog(
+          titleOf(row),
+          (title) => saveTitle(row, title),
+        ),
       );
-      if (title != null && mounted) row['title'] = title;
     } finally {
       if (mounted) setState(() => editing = false);
     }
@@ -421,7 +431,7 @@ class _HistoryState extends State<ConversationHistory> {
         tap: editing ? null : () => Navigator.pop(c, <String, dynamic>{}),
       ),
       if (rows.isEmpty && !loading && error == null) muted(c, '还没有历史会话'),
-      for (final row in rows)
+      for (final row in orderedRows)
         tile(
           c,
           titleOf(row),

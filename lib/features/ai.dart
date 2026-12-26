@@ -1,9 +1,23 @@
 part of '../application.dart';
 
+Widget _aiDisclaimer(BuildContext c) => Text(
+  '本回答由AI生成，内容仅供参考，请仔细甄别',
+  textAlign: TextAlign.center,
+  style: AppTextStyle.caption2
+      .of(c)
+      .copyWith(color: c.colorScheme.onSurfaceVariant),
+);
+
 class AiPage extends StatefulWidget {
-  const AiPage(this.api, {super.key, required this.mobileActions});
+  const AiPage(
+    this.api, {
+    super.key,
+    required this.mobileActions,
+    this.onMobileSwipe,
+  });
   final JurionaApi api;
   final WidgetBuilder mobileActions;
+  final ValueChanged<bool>? onMobileSwipe;
   @override
   State<AiPage> createState() => _AiState();
 }
@@ -19,6 +33,7 @@ class _AiState extends State<AiPage> {
   final mobileScroll = ScrollController();
   final mobileDrafts = <ThreadKey, _MobileAiDraft>{};
   bool followLatest = true;
+  double messageDragStart = 0;
   bool preparing = false;
   double? attachmentProgress;
   _MobileAiActivity? activity;
@@ -588,10 +603,7 @@ class _AiState extends State<AiPage> {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(color: c.colorScheme.error),
             ),
-          if (!keyboardOpen) ...[
-            muted(c, 'AI 生成，待律师复核'),
-            const SizedBox(height: 5),
-          ],
+          if (!keyboardOpen) ...[_aiDisclaimer(c), const SizedBox(height: 5)],
           Row(
             children: [
               Expanded(

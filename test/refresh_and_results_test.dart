@@ -218,7 +218,7 @@ void main() {
       await start(t, api);
       t.widget<NavigationDock>(find.byType(NavigationDock)).onSelected(2);
       await t.pumpAndSettle();
-      await t.tap(find.bySemanticsLabel('切换到Agent'));
+      await t.tap(find.bySemanticsLabel('切换到工作'));
       await t.pumpAndSettle();
       await t.enterText(find.byType(EditableText).last, '分析案情');
       await t.pump();

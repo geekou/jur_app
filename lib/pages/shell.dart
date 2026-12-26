@@ -243,11 +243,15 @@ class _ShellState extends State<AppShell> {
                 api,
                 key: aiKey,
                 mobileActions: (ctx) => topActions(ctx, mobileAi: true),
+                onMobileSwipe: (towardNextTab) {
+                  if (index != 2) return;
+                  select(towardNextTab ? index + 1 : index - 1);
+                },
               ),
             ],
           ),
         ),
-        if (mobile && MediaQuery.viewInsetsOf(c).bottom == 0)
+        if (mobile && index != 2 && MediaQuery.viewInsetsOf(c).bottom == 0)
           NavigationDock(
             destinations: [
               for (var i = 0; i < 5; i++)

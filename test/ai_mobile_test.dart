@@ -19,10 +19,15 @@ class _MobileApi extends Stub {
   final chunks = StreamController<String>();
   final chatStarted = Completer<void>();
   final attached = <Json>[];
+  int modelRequests = 0;
+  Future<Json>? firstModelResponse;
 
   @override
   Future<Json> get(String path, [Json? query]) async {
     if (path == '/ai/models') {
+      if (++modelRequests == 1 && firstModelResponse != null) {
+        return firstModelResponse!;
+      }
       return {
         'defaultModel': 'deepseek-v4-pro',
         'items': [
@@ -175,6 +180,72 @@ Future<_MobileApi> _start(WidgetTester t) async {
 }
 
 void main() {
+  testWidgets('工作模式点输入框后，键盘出现时保持输入焦点', (t) async {
+    await _start(t);
+    addTearDown(t.view.resetViewInsets);
+    await t.tap(find.bySemanticsLabel('切换到工作'));
+    await t.pumpAndSettle();
+    final composer = find.byType(EditableText);
+    await t.tap(composer);
+    await t.pump();
+    expect(t.testTextInput.isVisible, isTrue);
+    final field = t.state<EditableTextState>(composer);
+
+    t.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await t.pumpAndSettle();
+    expect(find.text('关联案件'), findsNothing);
+    expect(t.state<EditableTextState>(composer), same(field));
+    expect(field.widget.focusNode.hasFocus, isTrue);
+    expect(t.testTextInput.isVisible, isTrue);
+    t.testTextInput.enterText('工作草稿');
+    await t.pump();
+    expect(field.widget.controller.text, '工作草稿');
+
+    t.view.viewInsets = const FakeViewPadding(bottom: 520);
+    await t.pumpAndSettle();
+    expect(t.state<EditableTextState>(composer), same(field));
+    expect(field.widget.focusNode.hasFocus, isTrue);
+    expect(t.testTextInput.isVisible, isTrue);
+
+    t.view.resetViewInsets();
+    await t.pumpAndSettle();
+    expect(find.text('关联案件'), findsOneWidget);
+    expect(t.state<EditableTextState>(composer), same(field));
+    expect(field.widget.controller.text, '工作草稿');
+  });
+
+  testWidgets('只有手机 AI 页隐藏底栏并可左右滑出，返回时保留草稿', (t) async {
+    await _start(t);
+    final dock = find.byType(NavigationDock);
+    final welcome = find.text('你好，律师');
+    expect(dock, findsNothing);
+    await t.enterText(find.byType(EditableText).last, '保留这条草稿');
+
+    await t.drag(welcome, const Offset(120, 0));
+    await t.pumpAndSettle();
+    expect(t.widget<NavigationDock>(dock).selectedIndex, 1);
+    expect(find.byType(Cases), findsOneWidget);
+
+    await t.drag(find.byType(Cases), const Offset(-120, 0));
+    await t.pumpAndSettle();
+    expect(t.widget<NavigationDock>(dock).selectedIndex, 1);
+
+    t.widget<NavigationDock>(dock).onSelected(2);
+    await t.pumpAndSettle();
+    expect(dock, findsNothing);
+    expect(find.text('保留这条草稿'), findsOneWidget);
+
+    await t.drag(welcome, const Offset(0, -120));
+    await t.pumpAndSettle();
+    expect(welcome, findsOneWidget);
+    expect(dock, findsNothing);
+
+    await t.drag(welcome, const Offset(-120, 0));
+    await t.pumpAndSettle();
+    expect(t.widget<NavigationDock>(dock).selectedIndex, 3);
+    expect(t.widget<Library>(find.byType(Library)).kind, 'laws');
+  });
+
   testWidgets('移动 AI 输入卡片有景深，顶栏与其他页面共用操作组', (t) async {
     await _start(t);
     final actions = find.byType(TonalButtonGroup);
@@ -197,6 +268,8 @@ void main() {
         )
         .first;
     expect(t.widget<Surface>(composer).elevation, greaterThan(0));
+    final disclaimer = t.widget<Text>(find.text('本回答由AI生成，内容仅供参考，请仔细甄别'));
+    expect(disclaimer.style?.fontSize, 11);
     final add = find.byTooltip('添加附件');
     expect(t.getCenter(add).dx, greaterThan(t.getCenter(find.text('智能搜索')).dx));
     expect(t.getCenter(add).dx, lessThan(t.getCenter(find.byTooltip('发送')).dx));
@@ -286,16 +359,18 @@ void main() {
   testWidgets('移动 Agent 有独立的强度选项，流式过程默认折叠', (t) async {
     final api = await _start(t);
     expect(find.text('对话'), findsOneWidget);
-    expect(find.text('Agent'), findsNothing);
-    await t.tap(find.bySemanticsLabel('切换到Agent'));
+    expect(find.text('工作'), findsNothing);
+    await t.tap(find.bySemanticsLabel('切换到工作'));
     await t.pumpAndSettle();
     expect(find.text('模型'), findsOneWidget);
-    expect(find.text('Agent'), findsOneWidget);
+    expect(find.text('工作'), findsOneWidget);
     expect(find.text('对话'), findsNothing);
     expect(find.text('智能搜索'), findsNothing);
     expect(find.text('深度思考'), findsNothing);
     await t.tap(find.text('模型'));
     await t.pumpAndSettle();
+    expect(find.byType(PopupMenu), findsOneWidget);
+    expect(find.byType(SheetDragHandle), findsNothing);
     await t.tap(find.text('deepseek-flash'));
     await t.pumpAndSettle();
     await t.tap(find.text('强度：默认'));
@@ -317,6 +392,30 @@ void main() {
     expect(find.textContaining('内部推理'), findsNothing);
     expect(find.textContaining('内部参数'), findsNothing);
     expect(find.textContaining('内部工具结果'), findsNothing);
+  });
+
+  testWidgets('工作模式的模型菜单打开后显示加载状态，失败时可在原菜单重试', (t) async {
+    final api = await _start(t);
+    final response = Completer<Json>();
+    api.firstModelResponse = response.future;
+    await t.tap(find.bySemanticsLabel('切换到工作'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('模型'));
+    await t.pumpAndSettle();
+    expect(find.text('正在加载模型…'), findsOneWidget);
+    expect(find.byType(PopupMenu), findsOneWidget);
+    response.completeError(const Failure('测试网络不可用'));
+    await t.pumpAndSettle();
+    expect(find.text('无法加载模型'), findsOneWidget);
+    expect(find.text('测试网络不可用'), findsOneWidget);
+    await t.tap(find.text('重试'));
+    await t.pumpAndSettle();
+    expect(api.modelRequests, 2);
+    expect(find.text('账号默认'), findsOneWidget);
+    await t.tap(find.text('deepseek-flash'));
+    await t.pumpAndSettle();
+    expect(find.text('模型：Flash'), findsOneWidget);
+    expect(find.byType(PopupMenu), findsNothing);
   });
 
   testWidgets('智能搜索随消息启用模型联网并展示来源', (t) async {
@@ -388,7 +487,7 @@ void main() {
 
   testWidgets('Agent 关联已有材料，确认前不外发，确认后提交获准的文档 ID', (t) async {
     final api = await _start(t);
-    await t.tap(find.bySemanticsLabel('切换到Agent'));
+    await t.tap(find.bySemanticsLabel('切换到工作'));
     await t.pumpAndSettle();
     await t.tap(find.text('关联案件'));
     await t.pumpAndSettle();
