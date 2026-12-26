@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:juriona/application.dart';
@@ -81,6 +82,74 @@ void main() {
     await t.tap(find.text('使用邀请码注册'));
     await t.pumpAndSettle();
     expect(find.text('邀请码'), findsWidgets);
+  });
+  testWidgets('首页日程入口打开日程标签', (t) async {
+    await t.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(JurionaApp(api: Stub(), mobile: true));
+    await t.pumpAndSettle();
+    await t.tap(find.text('全部').first);
+    await t.pumpAndSettle();
+    expect(find.byType(Planner), findsOneWidget);
+    expect(
+      t
+          .widget<SegmentedControl<bool>>(find.byType(SegmentedControl<bool>))
+          .value,
+      isTrue,
+    );
+  });
+  testWidgets('编辑表单提交时不会触发 Prism 按钮断言', (t) async {
+    await t.pumpWidget(JurionaApp(api: Stub(), mobile: true));
+    await t.pumpAndSettle();
+    final saved = Completer<void>();
+    final result = edit(
+      t.element(find.byType(Home)),
+      '测试表单',
+      const [],
+      (_) => saved.future,
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('保存'));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(t.takeException(), isNull);
+    saved.complete();
+    await result;
+    await t.pumpAndSettle();
+  });
+  testWidgets('全局快捷操作、站内搜索和暗色模式菜单', (t) async {
+    await t.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(JurionaApp(api: Stub(), mobile: true));
+    await t.pumpAndSettle();
+    for (final tooltip in ['新建', '搜索', '更多']) {
+      expect(find.byTooltip(tooltip), findsOneWidget);
+    }
+
+    await t.tap(find.byTooltip('搜索'));
+    await t.pumpAndSettle();
+    expect(find.text('输入关键词搜索案件和客户'), findsOneWidget);
+    expect(find.text('全局搜索'), findsNothing);
+
+    await t.tapAt(const Offset(195, 500));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('新建'));
+    await t.pumpAndSettle();
+    for (final action in ['新建案件', '新建客户', '新建待办', '新建流水']) {
+      expect(find.text(action), findsWidgets);
+    }
+
+    await t.tapAt(const Offset(195, 500));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('更多'));
+    await t.pumpAndSettle();
+    expect(find.text('刷新'), findsOneWidget);
+    expect(find.text('暗色模式'), findsOneWidget);
+    await t.tap(find.text('暗色模式'));
+    await t.pumpAndSettle();
+    expect(t.widget<PrismApp>(find.byType(PrismApp)).themeMode, ThemeMode.dark);
+    expect(find.byTooltip('新建'), findsOneWidget);
+    expect(find.byTooltip('搜索'), findsOneWidget);
+    expect(find.byTooltip('更多'), findsOneWidget);
   });
   for (final mobile in [true, false]) {
     testWidgets(mobile ? '手机导航' : '桌面分栏', (t) async {

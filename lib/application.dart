@@ -51,6 +51,7 @@ class _AppState extends State<JurionaApp> {
   bool loading = true;
   String? warning;
   int session = 0;
+  ThemeMode themeMode = ThemeMode.system;
   @override
   void initState() {
     super.initState();
@@ -92,9 +93,9 @@ class _AppState extends State<JurionaApp> {
 
   ThemeData palette(Brightness brightness) => ThemeData(
     colorScheme: ColorScheme.fromSeed(
-      seedColor: gold,
+      seedColor: const Color(0xFF007AFF),
       brightness: brightness,
-      style: ColorStyle.tinted,
+      style: ColorStyle.vivid,
     ),
   );
   @override
@@ -104,7 +105,7 @@ class _AppState extends State<JurionaApp> {
     title: '智律通',
     theme: palette(Brightness.light),
     darkTheme: palette(Brightness.dark),
-    themeMode: ThemeMode.system,
+    themeMode: themeMode,
     locale: const Locale('zh', 'CN'),
     localizationsDelegates: const [
       Strings.delegate,
@@ -140,6 +141,10 @@ class _AppState extends State<JurionaApp> {
             (x) => setState(() => user = x),
             warning: warning,
           )
-        : AppShell(widget.api, user!),
+        : AppShell(
+            widget.api,
+            user!,
+            onThemeModeChanged: (mode) => setState(() => themeMode = mode),
+          ),
   );
 }

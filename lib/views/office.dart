@@ -153,15 +153,16 @@ Widget planTile(
 );
 
 class Planner extends StatefulWidget {
-  const Planner(this.api, {super.key, this.caseId});
+  const Planner(this.api, {super.key, this.caseId, this.initialEvents = false});
   final JurionaApi api;
   final String? caseId;
+  final bool initialEvents;
   @override
   State<Planner> createState() => _PlannerState();
 }
 
 class _PlannerState extends State<Planner> {
-  bool events = false;
+  late bool events = widget.initialEvents;
   DateTime? selected;
   @override
   Widget build(BuildContext context) => Column(
@@ -361,38 +362,7 @@ class Finance extends StatelessWidget {
     ).wait,
     (c, data, reload) {
       Future<void> entry([Json? x]) async {
-        if (await edit(
-          c,
-          '收支流水',
-          [
-            const Field(
-              'entryType',
-              '类型',
-              choices: {'income': '收入', 'expense': '支出'},
-              initial: 'income',
-            ),
-            const Field('amount', '金额', required: true),
-            Field(
-              'occurredOn',
-              '交易日期',
-              date: true,
-              initial: day(DateTime.now()),
-              required: true,
-            ),
-            const Field('category', '类别'),
-            const Field('description', '说明'),
-          ],
-          (b) async {
-            await api.request(
-              x == null ? 'POST' : 'PATCH',
-              x == null
-                  ? '/financial-entries'
-                  : '/financial-entries/${x['id']}',
-              data: b,
-            );
-          },
-          initial: x ?? {},
-        )) {
+        if (await financialEntryForm(c, api, x)) {
           reload();
         }
       }
@@ -459,6 +429,38 @@ class Finance extends StatelessWidget {
     },
   );
 }
+
+Future<bool> financialEntryForm(BuildContext c, JurionaApi api, [Json? x]) =>
+    edit(
+      c,
+      '收支流水',
+      [
+        const Field(
+          'entryType',
+          '类型',
+          choices: {'income': '收入', 'expense': '支出'},
+          initial: 'income',
+        ),
+        const Field('amount', '金额', required: true),
+        Field(
+          'occurredOn',
+          '交易日期',
+          date: true,
+          initial: day(DateTime.now()),
+          required: true,
+        ),
+        const Field('category', '类别'),
+        const Field('description', '说明'),
+      ],
+      (b) async {
+        await api.request(
+          x == null ? 'POST' : 'PATCH',
+          x == null ? '/financial-entries' : '/financial-entries/${x['id']}',
+          data: b,
+        );
+      },
+      initial: x ?? {},
+    );
 
 class Bill extends StatelessWidget {
   const Bill(this.api, this.id, {super.key});

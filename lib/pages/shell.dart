@@ -1,9 +1,15 @@
 part of '../application.dart';
 
 class AppShell extends StatefulWidget {
-  const AppShell(this.api, this.user, {super.key});
+  const AppShell(
+    this.api,
+    this.user, {
+    super.key,
+    required this.onThemeModeChanged,
+  });
   final JurionaApi api;
   final Json user;
+  final ValueChanged<ThemeMode> onThemeModeChanged;
   @override
   State<AppShell> createState() => _ShellState();
 }
@@ -12,6 +18,7 @@ class _ShellState extends State<AppShell> {
   int index = 0, section = 0, law = 0;
   bool expanded = true;
   int generation = 0;
+  bool plannerEvents = false;
   JurionaApi get api => widget.api;
   final aiKey = GlobalKey<_AiState>();
   void select(int v, {int? sub}) {
@@ -58,38 +65,105 @@ class _ShellState extends State<AppShell> {
     }
   }
 
-  void global() => showPage(
-    context,
-    '全局搜索',
-    Lookup(
-      '搜索案件名称、案由或客户',
-      (q) => q.isEmpty
-          ? const Center(child: Text('输入关键词搜索案件和客户'))
-          : Remote(
-              () => api.items('/search', {'q': q}),
-              (c, rows, reload) => page([
-                if (rows.isEmpty) const Text('没有匹配结果'),
-                for (final x in rows)
-                  tile(
-                    c,
-                    x['headline'],
-                    sub: x['summary'],
-                    glyph: x['resourceType'] == 'case' ? caseIcon : personIcon,
-                    tap: () => guard(c, () async {
-                      if (x['resourceType'] == 'case') {
-                        await showPage(c, '案件详情', CaseDetail(api, x['id']));
-                      } else {
-                        final info = await api.get('/clients/${x['id']}');
-                        if (c.mounted) {
-                          await clientForm(c, api, info);
-                        }
-                      }
-                      reload();
-                    }),
-                  ),
-              ]),
+  Future<void> quickCreate(BuildContext c, int action) async {
+    final saving = switch (action) {
+      0 => caseForm(c, api),
+      1 => clientForm(c, api),
+      2 => planForm(c, api, false),
+      _ => financialEntryForm(c, api),
+    };
+    final saved = await saving;
+    if (saved && mounted && c.mounted) {
+      setState(() => generation++);
+    }
+  }
+
+  void openSearchResult(BuildContext c, Json result) {
+    Navigator.of(c).pop();
+    if (result['resourceType'] == 'case') {
+      showPage(c, '案件详情', CaseDetail(api, result['id']));
+    } else {
+      guard(c, () async {
+        final info = await api.get('/clients/${result['id']}');
+        if (c.mounted) {
+          await clientForm(c, api, info);
+        }
+      });
+    }
+  }
+
+  void refreshCurrent() {
+    if (index == 2) {
+      final ai = aiKey.currentState;
+      if (ai != null) unawaited(ai.refresh());
+    } else {
+      select(index);
+    }
+  }
+
+  Widget topActions(BuildContext c) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      PopupAnchor(
+        targetBuilder: (open) => icon(plusIcon, '新建', open),
+        popupBuilder: (_) => PopupMenu(
+          items: [
+            PopupMenuItem(
+              label: '新建案件',
+              glyph: caseIcon,
+              onPressed: () => quickCreate(c, 0),
             ),
-    ),
+            PopupMenuItem(
+              label: '新建客户',
+              glyph: personIcon,
+              onPressed: () => quickCreate(c, 1),
+            ),
+            PopupMenuItem(
+              label: '新建待办',
+              glyph: calendarIcon,
+              onPressed: () => quickCreate(c, 2),
+            ),
+            PopupMenuItem(
+              label: '新建流水',
+              glyph: cashIcon,
+              onPressed: () => quickCreate(c, 3),
+            ),
+          ],
+        ),
+      ),
+      PopupAnchor(
+        placement: PopupPlacement.overAnchorEnd,
+        targetBuilder: (open) => icon(Glyphs.search, '搜索', open),
+        popupBuilder: (_) => GlobalSearchPanel(
+          api,
+          onSelected: (result) => openSearchResult(c, result),
+        ),
+      ),
+      PopupAnchor(
+        targetBuilder: (open) => icon(Glyphs.more, '更多', open),
+        popupBuilder: (_) => PopupMenu(
+          items: [
+            PopupMenuItem(
+              label: '刷新',
+              glyph: refreshIcon,
+              onPressed: refreshCurrent,
+            ),
+            PopupMenuItem(
+              label: '暗色模式',
+              subtitle: '切换应用外观',
+              glyph: settingsIcon,
+              checked: c.colorScheme.brightness == Brightness.dark,
+              keepsOpen: true,
+              onPressed: () => widget.onThemeModeChanged(
+                c.colorScheme.brightness == Brightness.dark
+                    ? ThemeMode.light
+                    : ThemeMode.dark,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
   );
   @override
   Widget build(BuildContext context) {
@@ -123,11 +197,14 @@ class _ShellState extends State<AppShell> {
       _ => mainTabs[index],
     };
     final content = switch (index) {
-      0 => Home(api, widget.user, (s) => select(1, sub: s)),
+      0 => Home(api, widget.user, (target) {
+        plannerEvents = target.$2;
+        select(1, sub: target.$1);
+      }),
       1 => switch (section) {
         0 => Cases(api),
         1 => Clients(api),
-        2 => Planner(api),
+        2 => Planner(api, initialEvents: plannerEvents),
         3 => Library(api, 'templates'),
         _ => Finance(api),
       },
@@ -143,34 +220,7 @@ class _ShellState extends State<AppShell> {
           leading: (mobile && (index == 1 || index == 3)) || index == 2
               ? icon(menuIcon, '展开菜单', menu)
               : null,
-          actions: [
-            if (!mobile && width >= 680)
-              SizedBox(
-                width: math.min(320, width * .29),
-                child: PressRegion(
-                  onTap: global,
-                  shape: AppShape.full,
-                  fill: c.colorScheme.surfaceContainerHighest,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 9,
-                    ),
-                    child: Row(
-                      children: [
-                        const GlyphIcon(Glyphs.search, size: 17),
-                        const SizedBox(width: 8),
-                        Expanded(child: muted(c, '搜索案件、客户')),
-                      ],
-                    ),
-                  ),
-                ),
-              )
-            else if (index == 0 || !mobile)
-              icon(Glyphs.search, '全局搜索', global),
-            if (!mobile) icon(personIcon, '个人中心', () => select(4)),
-            if (index != 2) icon(refreshIcon, '刷新', () => select(index)),
-          ],
+          actions: [topActions(c)],
         ),
         Expanded(
           child: IndexedStack(
@@ -232,6 +282,82 @@ class _ShellState extends State<AppShell> {
                 Expanded(child: body),
               ],
             ),
+    );
+  }
+}
+
+class GlobalSearchPanel extends StatefulWidget {
+  const GlobalSearchPanel(this.api, {super.key, required this.onSelected});
+  final JurionaApi api;
+  final ValueChanged<Json> onSelected;
+
+  @override
+  State<GlobalSearchPanel> createState() => _GlobalSearchPanelState();
+}
+
+class _GlobalSearchPanelState extends State<GlobalSearchPanel> {
+  Timer? timer;
+  String query = '';
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    return Surface(
+      color: SurfaceLevel.floatingOf(context.colorScheme)
+          .colorOf(context.colorScheme),
+      shape: AppShape.xl,
+      clipBehavior: Clip.antiAlias,
+      child: SizedBox(
+        width: math.min(420, size.width - 40),
+        height: math.min(480, size.height - 40),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            children: [
+              SearchField(
+                autofocus: true,
+                hintText: '搜索案件名称、案由或客户',
+                onChanged: (value) {
+                  timer?.cancel();
+                  timer = Timer(const Duration(milliseconds: 250), () {
+                    if (mounted) setState(() => query = value.trim());
+                  });
+                },
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: query.isEmpty
+                    ? Center(child: muted(context, '输入关键词搜索案件和客户'))
+                    : Remote<List<Json>>(
+                        () => widget.api.items('/search', {'q': query}),
+                        (c, rows, _) => rows.isEmpty
+                            ? Center(child: muted(c, '没有匹配结果'))
+                            : ListView(
+                                children: [
+                                  for (final result in rows)
+                                    tile(
+                                      c,
+                                      result['headline'],
+                                      sub: result['summary'],
+                                      glyph: result['resourceType'] == 'case'
+                                          ? caseIcon
+                                          : personIcon,
+                                      tap: () => widget.onSelected(result),
+                                    ),
+                                ],
+                              ),
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

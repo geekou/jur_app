@@ -48,4 +48,15 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('清除日期筛选'), findsOneWidget);
   });
+  testWidgets('横屏键盘打开时 AI 输入栏不溢出', (t) async {
+    await t.binding.setSurfaceSize(const Size(812, 375));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(JurionaApp(api: Stub(), mobile: true));
+    await t.pumpAndSettle();
+    t.widget<NavigationDock>(find.byType(NavigationDock)).onSelected(2);
+    await t.pumpAndSettle();
+    t.view.viewInsets = const FakeViewPadding(bottom: 200);
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+  });
 }

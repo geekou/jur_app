@@ -1,6 +1,5 @@
 part of '../application.dart';
 
-const gold = Color(0xffc8a45d);
 const homeIcon = Glyph([
   GlyphPath('M3 10L12 3L21 10V19Q21 21 19 21H15V14H9V21H5Q3 21 3 19Z'),
 ]);

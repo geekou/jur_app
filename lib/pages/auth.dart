@@ -133,6 +133,7 @@ class _AuthState extends State<AuthPage> {
           SizedBox(
             height: 48,
             child: FilledButton(
+              key: ValueKey(busy),
               onPressed: busy ? null : submit,
               child: busy
                   ? const ActivityIndicator()

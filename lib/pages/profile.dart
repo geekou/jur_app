@@ -28,7 +28,11 @@ class Profile extends StatelessWidget {
                 ),
               )
             else
-              const GlyphIcon(personIcon, size: 68, color: gold),
+              GlyphIcon(
+                personIcon,
+                size: 68,
+                color: context.colorScheme.primary,
+              ),
             gap,
             Text(
               user['displayName'] ?? '',

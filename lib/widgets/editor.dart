@@ -231,6 +231,7 @@ class _EditorState extends State<Editor> {
                   gap,
                 ],
                 FilledButton(
+                  key: ValueKey(busy),
                   onPressed: busy ? null : submit,
                   child: busy ? const ActivityIndicator() : Text(widget.submit),
                 ),

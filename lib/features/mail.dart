@@ -332,6 +332,7 @@ class _DraftDetailState extends State<DraftDetail> {
           ),
           gap,
           FilledButton(
+            key: ValueKey(busy),
             onPressed: busy ? null : send,
             child: const Text('核对并发送'),
           ),

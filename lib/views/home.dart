@@ -4,7 +4,7 @@ class Home extends StatelessWidget {
   const Home(this.api, this.user, this.open, {super.key});
   final JurionaApi api;
   final Json user;
-  final ValueChanged<int> open;
+  final ValueChanged<(int, bool)> open;
   @override
   Widget build(BuildContext context) => Remote(
     () async => (await (
@@ -28,9 +28,9 @@ class Home extends StatelessWidget {
           ),
         );
       final stats = [
-        ('在办案件', 'activeCases', 0),
-        ('待办事项', 'pendingTasks', 2),
-        ('待处理日程', 'pendingEvents', 2),
+        ('在办案件', 'activeCases', 0, false),
+        ('待办事项', 'pendingTasks', 2, false),
+        ('待处理日程', 'pendingEvents', 2, true),
       ];
       return page([
         muted(
@@ -50,7 +50,7 @@ class Home extends StatelessWidget {
               for (final s in stats)
                 Expanded(
                   child: PressRegion(
-                    onTap: () => open(s.$3),
+                    onTap: () => open((s.$3, s.$4)),
                     child: Column(
                       children: [
                         Text(
@@ -101,13 +101,21 @@ class Home extends StatelessWidget {
             ),
           ],
         ),
-        heading(c, '今日日程', TonalButton(label: '全部', onPressed: () => open(2))),
+        heading(
+          c,
+          '今日日程',
+          TonalButton(label: '全部', onPressed: () => open((2, true))),
+        ),
         if (events.isEmpty) muted(c, '今天没有待处理日程'),
         for (final x in events) planTile(c, api, x, true, reload),
         heading(c, '临期待办'),
         if (tasks.isEmpty) muted(c, '暂无待办'),
         for (final x in tasks.take(4)) planTile(c, api, x, false, reload),
-        heading(c, '最近案件', TonalButton(label: '全部', onPressed: () => open(0))),
+        heading(
+          c,
+          '最近案件',
+          TonalButton(label: '全部', onPressed: () => open((0, false))),
+        ),
         if (data.$2.isEmpty) muted(c, '暂无案件'),
         for (final x in data.$2.take(5))
           caseTile(c, x, () async {

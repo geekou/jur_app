@@ -42,6 +42,30 @@ class _AiState extends State<AiPage> {
     bottom();
   }
 
+  Future<void> refresh() async {
+    if (busy || agent || conversations.id == null) return;
+    final id = conversations.id!;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final history = await readChat(api, id, () => mounted);
+      if (mounted && conversations.id == id && !agent) {
+        setState(() {
+          conversations.thread
+            ..clear()
+            ..addAll(history);
+        });
+        bottom();
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = explain(e));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   void newConversation() {
     if (busy) return;
     setState(() {
@@ -286,33 +310,35 @@ class _AiState extends State<AiPage> {
   @override
   Widget build(BuildContext context) {
     final c = context;
+    final keyboardOpen = MediaQuery.viewInsetsOf(c).bottom > 0;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: Column(
         children: [
-          Row(
-            children: [
-              TonalButton(
-                label: agent ? 'AI Agent' : 'AI 对话',
-                glyph: aiIcon,
-                onPressed: busy
-                    ? null
-                    : () => setState(() {
-                        conversations.toggle(input.text);
-                        restoreDraft();
-                      }),
-              ),
-              const SizedBox(width: 8),
-              const Spacer(),
-              icon(
-                Glyphs.check,
-                '写入提案',
-                () => showPage(c, '写入提案', Proposals(api)),
-              ),
-              icon(plusIcon, '新建会话', busy ? null : newConversation),
-            ],
-          ),
-          if (agent && MediaQuery.viewInsetsOf(c).bottom == 0)
+          if (!keyboardOpen)
+            Row(
+              children: [
+                TonalButton(
+                  label: agent ? 'AI Agent' : 'AI 对话',
+                  glyph: aiIcon,
+                  onPressed: busy
+                      ? null
+                      : () => setState(() {
+                          conversations.toggle(input.text);
+                          restoreDraft();
+                        }),
+                ),
+                const SizedBox(width: 8),
+                const Spacer(),
+                icon(
+                  Glyphs.check,
+                  '写入提案',
+                  () => showPage(c, '写入提案', Proposals(api)),
+                ),
+                icon(plusIcon, '新建会话', busy ? null : newConversation),
+              ],
+            ),
+          if (agent && !keyboardOpen)
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: tile(
@@ -333,7 +359,11 @@ class _AiState extends State<AiPage> {
                     child: SingleChildScrollView(
                       child: Column(
                         children: [
-                          const GlyphIcon(aiIcon, size: 48, color: gold),
+                          GlyphIcon(
+                            aiIcon,
+                            size: 48,
+                            color: c.colorScheme.primary,
+                          ),
                           gap,
                           Text(
                             agent ? '描述要处理的任务' : '今天想咨询什么？',
@@ -382,8 +412,10 @@ class _AiState extends State<AiPage> {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(color: c.colorScheme.error),
             ),
-          muted(c, 'AI 生成，待律师复核'),
-          const SizedBox(height: 5),
+          if (!keyboardOpen) ...[
+            muted(c, 'AI 生成，待律师复核'),
+            const SizedBox(height: 5),
+          ],
           Row(
             children: [
               Expanded(
