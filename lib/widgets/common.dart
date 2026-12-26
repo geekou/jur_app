@@ -198,7 +198,10 @@ class _RemoteState<T> extends State<Remote<T>> {
   late Future<T> result = widget.load();
   void refresh() {
     if (mounted) {
-      setState(() => result = widget.load());
+      final next = widget.load();
+      setState(() {
+        result = next;
+      });
     }
   }
 

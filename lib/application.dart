@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter/services.dart'
+    show Clipboard, ClipboardData, MissingPluginException, TextInputAction;
 
 import 'dart:io';
 import 'dart:math' as math;
@@ -13,6 +14,9 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:image_picker/image_picker.dart' show ImagePicker, ImageSource;
+import 'package:markdown/markdown.dart' as md;
+import 'package:flutter/gestures.dart' show TapGestureRecognizer;
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -32,6 +36,9 @@ part 'views/office.dart';
 part 'pages/profile.dart';
 part 'features/mail.dart';
 part 'features/ai.dart';
+part 'features/ai_mobile.dart';
+part 'features/ai_attachments.dart';
+part 'widgets/chat_markdown.dart';
 part 'features/history.dart';
 part 'views/calculation.dart';
 part 'widgets/month.dart';

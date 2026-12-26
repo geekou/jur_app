@@ -37,7 +37,9 @@ void main() {
     t.widget<NavigationDock>(find.byType(NavigationDock)).onSelected(2);
     await t.pumpAndSettle();
     await t.enterText(find.byType(EditableText).last, '普通问题');
-    await t.tap(find.text('AI 对话').last);
+    t
+        .widget<SegmentedControl<bool>>(find.byType(SegmentedControl<bool>))
+        .onChanged(true);
     await t.pumpAndSettle();
     expect(find.text('普通问题'), findsNothing);
     await t.tap(find.text('关联案件'));
@@ -45,15 +47,15 @@ void main() {
     await t.tap(find.text('合同争议'));
     await t.pumpAndSettle();
     expect(find.text('合同争议'), findsOneWidget);
-    await t.tap(
-      find.byWidgetPredicate((w) => w is IconButton && w.tooltip == '展开菜单'),
-    );
+    await t.tap(find.byTooltip('历史会话'));
     await t.pumpAndSettle();
-    expect(find.byType(PopupMenu), findsOneWidget);
+    expect(find.byType(ConversationHistory), findsOneWidget);
     expect(find.text('Agent 会话'), findsOneWidget);
     await t.tap(find.text('新建会话').last);
     await t.pumpAndSettle();
-    await t.tap(find.text('AI Agent').last);
+    t
+        .widget<SegmentedControl<bool>>(find.byType(SegmentedControl<bool>))
+        .onChanged(false);
     await t.pumpAndSettle();
     expect(find.text('普通问题'), findsOneWidget);
   });
@@ -201,9 +203,17 @@ void main() {
       }
       go(mobile ? 2 : 6);
       await t.pumpAndSettle();
-      await t.tap(find.text('AI 对话').last);
-      await t.pumpAndSettle();
-      expect(find.text('AI Agent'), findsWidgets);
+      if (mobile) {
+        t
+            .widget<SegmentedControl<bool>>(find.byType(SegmentedControl<bool>))
+            .onChanged(true);
+        await t.pumpAndSettle();
+        expect(find.text('模型'), findsOneWidget);
+      } else {
+        await t.tap(find.text('AI 对话').last);
+        await t.pumpAndSettle();
+        expect(find.text('AI Agent'), findsWidgets);
+      }
       go(mobile ? 4 : 9);
       await t.pumpAndSettle();
       expect(find.text('我的邮箱'), findsOneWidget);

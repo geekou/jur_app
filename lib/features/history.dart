@@ -6,16 +6,14 @@ class ConversationHistory extends StatefulWidget {
     this.agent,
     this.current,
     this.onDelete, {
-    this.onSelected,
+    this.mobileSheet = false,
     super.key,
   });
   final JurionaApi api;
   final bool agent;
   final String? current;
   final ValueChanged<String> onDelete;
-  // PopupMenu closes itself before dispatching a selection. The desktop
-  // drawer instead returns the selected row to its caller.
-  final ValueChanged<Json>? onSelected;
+  final bool mobileSheet;
   @override
   State<ConversationHistory> createState() => _HistoryState();
 }
@@ -23,7 +21,6 @@ class ConversationHistory extends StatefulWidget {
 class _HistoryState extends State<ConversationHistory> {
   final rows = <Json>[];
   bool loading = false, more = true, editing = false;
-  bool managing = false;
   String? error;
   int offset = 0;
   @override
@@ -92,7 +89,6 @@ class _HistoryState extends State<ConversationHistory> {
       if (mounted) {
         rows.removeWhere((x) => x['id'] == id);
         if (offset > 0) offset--;
-        if (rows.isEmpty) managing = false;
       }
     } finally {
       if (mounted) setState(() => editing = false);
@@ -138,62 +134,109 @@ class _HistoryState extends State<ConversationHistory> {
   String detailsOf(Json row) =>
       join([if (row['caseId'] != null) '关联案件', timeOf(row['updatedAt'])]);
 
-  Widget mobileMenu(ValueChanged<Json> select) {
-    final title = widget.agent ? 'Agent 会话' : '历史对话';
-    return PopupMenu(
-      items: [
-        PopupMenuItem(
-          section: PopupMenuSection(title: title),
-          label: '新建会话',
-          glyph: plusIcon,
-          onPressed: editing ? null : () => select(<String, dynamic>{}),
-        ),
-        if (!widget.agent && rows.isNotEmpty)
-          PopupMenuItem(
-            label: managing ? '完成管理' : '管理对话',
-            glyph: managing ? Glyphs.check : Glyphs.more,
-            keepsOpen: true,
-            onPressed: editing
-                ? null
-                : () => setState(() => managing = !managing),
-          ),
-        for (final row in rows)
-          PopupMenuItem(
-            label: titleOf(row),
-            subtitle: detailsOf(row).isEmpty ? null : detailsOf(row),
-            glyph: managing ? Glyphs.more : aiIcon,
-            checked: widget.current == row['id'],
-            keepsOpen: managing,
-            onPressed: editing || (managing && loading)
-                ? null
-                : () {
-                    if (managing) {
-                      manage(row);
-                    } else {
-                      select(row);
-                    }
-                  },
-          ),
-        if (editing || loading)
-          PopupMenuItem(label: editing ? '正在删除…' : '加载中…')
-        else if (more)
-          PopupMenuItem(
-            label: error == null ? '加载更多' : '重试',
-            subtitle: error,
-            keepsOpen: true,
-            onPressed: load,
-          )
-        else if (rows.isEmpty)
-          const PopupMenuItem(label: '还没有历史会话'),
-      ],
-    );
+  List<PopupMenuItem> sessionActions(Json row) => [
+    PopupMenuItem(
+      label: '重命名',
+      glyph: _writeGlyph,
+      onPressed: () => guard(context, () => renameMobile(row)),
+    ),
+    PopupMenuItem(
+      label: '删除',
+      glyph: _trashGlyph,
+      danger: true,
+      onPressed: () => guard(context, () => remove(row)),
+    ),
+  ];
+
+  Future<void> renameMobile(Json row) async {
+    if (editing || loading) return;
+    setState(() => editing = true);
+    try {
+      final title = await showFloatingDialog<String>(
+        context: context,
+        child: _RenameConversationDialog(titleOf(row), (title) async {
+          await widget.api.request(
+            'PATCH',
+            '/ai/chats/${row['id']}',
+            data: {'title': title},
+          );
+        }),
+      );
+      if (title != null && mounted) row['title'] = title;
+    } finally {
+      if (mounted) setState(() => editing = false);
+    }
   }
+
+  Widget mobileHistory(BuildContext c) => SizedBox(
+    height: math.min(MediaQuery.sizeOf(c).height * .75, 580),
+    child: Column(
+      children: [
+        bar(
+          c,
+          widget.agent ? 'Agent 会话' : '历史对话',
+          actions: [
+            icon(
+              Glyphs.close,
+              '关闭历史会话',
+              editing ? null : () => Navigator.pop(c),
+            ),
+          ],
+        ),
+        Expanded(
+          child: page([
+            tile(
+              c,
+              '新建会话',
+              glyph: plusIcon,
+              tap: editing ? null : () => Navigator.pop(c, <String, dynamic>{}),
+            ),
+            if (widget.agent) muted(c, '当前服务不支持重命名或删除 Agent 会话。'),
+            if (rows.isEmpty && !loading && error == null) muted(c, '还没有历史会话'),
+            for (final row in rows)
+              ContextMenuRegion(
+                key: ValueKey(row['id']),
+                menuItems: widget.agent || editing || loading
+                    ? null
+                    : sessionActions(row),
+                child: tile(
+                  c,
+                  titleOf(row),
+                  sub: detailsOf(row),
+                  glyph: aiIcon,
+                  selected: widget.current == row['id'],
+                  tap: editing ? null : () => Navigator.pop(c, row),
+                  end: widget.agent
+                      ? null
+                      : PopupAnchor(
+                          targetBuilder: (open) => icon(
+                            Glyphs.more,
+                            '管理 ${titleOf(row)}',
+                            editing || loading ? null : open,
+                          ),
+                          popupBuilder: (_) =>
+                              PopupMenu(items: sessionActions(row)),
+                        ),
+                ),
+              ),
+            if (error != null) muted(c, error!),
+            if (loading)
+              const Center(child: ActivityIndicator())
+            else if (more && !editing)
+              TextButton(
+                onPressed: load,
+                child: Text(error == null ? '加载更多' : '重试'),
+              ),
+          ]),
+        ),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
     final c = context;
-    final select = widget.onSelected;
-    if (select != null) return mobileMenu(select);
+    if (widget.mobileSheet) return mobileHistory(c);
     return menuBody(c, widget.agent ? 'Agent 会话' : '历史对话', [
       tile(
         c,
@@ -224,6 +267,77 @@ class _HistoryState extends State<ConversationHistory> {
         TextButton(onPressed: load, child: Text(error == null ? '加载更多' : '重试')),
     ]);
   }
+}
+
+class _RenameConversationDialog extends StatefulWidget {
+  const _RenameConversationDialog(this.title, this.save);
+  final String title;
+  final Future<void> Function(String) save;
+  @override
+  State<_RenameConversationDialog> createState() =>
+      _RenameConversationDialogState();
+}
+
+class _RenameConversationDialogState extends State<_RenameConversationDialog> {
+  late final input = TextEditingController(text: widget.title);
+  bool busy = false;
+  String? error;
+  @override
+  void dispose() {
+    input.dispose();
+    super.dispose();
+  }
+
+  Future<void> submit() async {
+    if (busy) return;
+    final title = input.text.trim();
+    if (title.isEmpty || title.runes.length > 120) {
+      setState(() => error = '请输入 1–120 个字符的会话名称');
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await widget.save(title);
+      if (mounted) Navigator.pop(context, title);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          error = explain(e);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !busy,
+    child: AlertDialog(
+      title: '重命名对话',
+      hasFields: true,
+      actions: [
+        TextButton(
+          onPressed: busy ? null : () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        TextButton(
+          onPressed: busy ? null : submit,
+          child: Text(busy ? '保存中…' : '保存'),
+        ),
+      ],
+      child: TextField(
+        controller: input,
+        autofocus: true,
+        enabled: !busy,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => submit(),
+        decoration: InputDecoration(hintText: '对话名称', errorText: error),
+      ),
+    ),
+  );
 }
 
 class AgentCasePicker extends StatelessWidget {

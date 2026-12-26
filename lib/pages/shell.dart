@@ -35,7 +35,6 @@ class _ShellState extends State<AppShell> {
     placement: PopupPlacement.overAnchorStart,
     targetBuilder: (open) => icon(menuIcon, '展开菜单', open),
     popupBuilder: (_) {
-      if (index == 2) return aiKey.currentState!.historyPopup();
       final cases = index == 1;
       final titles = cases ? caseTabs : const ['法规导航', '法律资讯'];
       final glyphs = cases ? caseIcons : const [lawIcon, mailIcon];
@@ -209,20 +208,21 @@ class _ShellState extends State<AppShell> {
     };
     final body = Column(
       children: [
-        bar(
-          c,
-          title,
-          leading: switch ((mobile, index)) {
-            (true, 1 || 2 || 3) => mobileMenu(),
-            (false, 2) => icon(
-              menuIcon,
-              '展开菜单',
-              () => aiKey.currentState?.history(),
-            ),
-            _ => null,
-          },
-          actions: [topActions(c)],
-        ),
+        if (!mobile || index != 2)
+          bar(
+            c,
+            title,
+            leading: switch ((mobile, index)) {
+              (true, 1 || 3) => mobileMenu(),
+              (false, 2) => icon(
+                menuIcon,
+                '展开菜单',
+                () => aiKey.currentState?.history(),
+              ),
+              _ => null,
+            },
+            actions: [topActions(c)],
+          ),
         Expanded(
           child: IndexedStack(
             index: index == 2 ? 1 : 0,
@@ -353,6 +353,7 @@ class _GlobalSearchPanelState extends State<GlobalSearchPanel> {
                                     ),
                                 ],
                               ),
+                        key: ValueKey(query),
                       ),
               ),
             ],

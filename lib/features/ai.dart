@@ -15,23 +15,44 @@ class _AiState extends State<AiPage> {
   String? run, error;
   final input = TextEditingController();
   final scroll = ScrollController();
+  final mobileScroll = ScrollController();
+  final mobileDrafts = <ThreadKey, _MobileAiDraft>{};
+  bool followLatest = true;
+  bool preparing = false;
+  double? attachmentProgress;
+  _MobileAiActivity? activity;
+  int? activeTurn;
+  bool get mobile => ViewScope.isMobileOf(context);
+  _MobileAiDraft get mobileDraft =>
+      mobileDrafts.putIfAbsent(conversations.key, _MobileAiDraft.new);
+  void updateMobile(VoidCallback change) => setState(change);
   CancelToken? cancel;
   JurionaApi get api => widget.api;
   String get path => agent ? '/ai/sessions' : '/ai/chats';
   List<Turn> get messages => conversations.messages;
   @override
+  void initState() {
+    super.initState();
+    unawaited(recoverCameraFiles());
+  }
+
+  @override
   void dispose() {
     cancel?.cancel();
     input.dispose();
     scroll.dispose();
+    mobileScroll.dispose();
     super.dispose();
   }
 
-  void bottom() => WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (mounted && scroll.hasClients) {
-      scroll.jumpTo(scroll.position.maxScrollExtent);
-    }
-  });
+  void bottom({bool force = false}) =>
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final controller = mobile ? mobileScroll : scroll;
+        if (controller.hasClients && (!mobile || followLatest || force)) {
+          controller.jumpTo(controller.position.maxScrollExtent);
+        }
+      });
   void restoreDraft() {
     final text = conversations.draft;
     input.value = TextEditingValue(
@@ -39,7 +60,8 @@ class _AiState extends State<AiPage> {
       selection: TextSelection.collapsed(offset: text.length),
     );
     error = null;
-    bottom();
+    followLatest = true;
+    bottom(force: true);
   }
 
   Future<void> refresh() async {
@@ -75,37 +97,28 @@ class _AiState extends State<AiPage> {
     FocusScope.of(context).unfocus();
   }
 
-  ConversationHistory historyList(
-    bool mode, {
-    ValueChanged<Json>? onSelected,
-  }) => ConversationHistory(api, mode, conversations.id, (id) {
-    if (!mounted) return;
-    final current = conversations.id == id && mode == agent;
-    setState(() {
-      conversations.forget(mode, id);
-      if (current) restoreDraft();
-    });
-  }, onSelected: onSelected);
-
-  Widget historyPopup() {
-    if (busy) {
-      return const PopupMenu(items: [PopupMenuItem(label: '请等待当前操作完成')]);
-    }
-    final mode = agent;
-    return historyList(
-      mode,
-      onSelected: (row) {
-        if (mounted) guard(context, () => selectHistory(mode, row));
-      },
-    );
-  }
+  ConversationHistory historyList(bool mode, {bool mobileSheet = false}) =>
+      ConversationHistory(api, mode, conversations.id, (id) {
+        if (!mounted) return;
+        final current = conversations.id == id && mode == agent;
+        setState(() {
+          conversations.forget(mode, id);
+          mobileDrafts.remove((agent: mode, id: id));
+          if (current) restoreDraft();
+        });
+      }, mobileSheet: mobileSheet);
 
   void history() {
     if (busy) return;
     FocusScope.of(context).unfocus();
     guard(context, () async {
       final mode = agent;
-      final row = await drawer<Json>(context, historyList(mode));
+      final row = mobile
+          ? await showSheet<Json>(
+              context: context,
+              builder: (_) => historyList(mode, mobileSheet: true),
+            )
+          : await drawer<Json>(context, historyList(mode));
       if (row != null) await selectHistory(mode, row);
     });
   }
@@ -155,12 +168,14 @@ class _AiState extends State<AiPage> {
     if (!mounted || selected == null) return;
     final id = selected['id'] as String?;
     if (id == conversations.caseId) return;
-    if (input.text.trim().isNotEmpty &&
-        !await confirm(context, '更改关联案件？', '当前草稿会保留，请核对内容后再发送。')) {
+    if ((input.text.trim().isNotEmpty ||
+            mobile && mobileDraft.caseFiles.isNotEmpty) &&
+        !await confirm(context, '更改关联案件？', '文字和本地附件草稿会保留，已选案件材料将移除。')) {
       return;
     }
     if (mounted) {
       setState(() {
+        if (mobile) mobileDraft.caseFiles.clear();
         conversations.pendingCase = id;
         if (id != null) caseNames[id] = selected['title'];
       });
@@ -169,19 +184,55 @@ class _AiState extends State<AiPage> {
 
   Future<void> send() async {
     final text = input.text.trim();
-    if (busy || text.isEmpty) {
+    if (busy || preparing || text.isEmpty) {
       return;
+    }
+    final draft = mobile ? mobileDraft : null;
+    if (draft != null) {
+      if (draft.files.isNotEmpty) {
+        await notify(context, '当前聊天服务未提供临时附件接口。请移除本地附件后发送；Agent 可选择已关联的案件材料。');
+        return;
+      }
+      if (draft.caseFiles.isNotEmpty) {
+        setState(() => preparing = true);
+        try {
+          if (!await confirm(
+            context,
+            '授权使用案件材料？',
+            '${draft.caseFiles.values.map((file) => file.name).join('、')}\n材料将通过后端发送给 DeepSeek。',
+            action: '授权并发送',
+          )) {
+            return;
+          }
+        } finally {
+          if (mounted) setState(() => preparing = false);
+        }
+        if (!mounted) return;
+      }
     }
     final token = CancelToken();
     cancel = token;
     setState(() {
       busy = true;
       error = null;
+      followLatest = true;
+      activity = mobile ? _MobileAiActivity() : null;
     });
     List<(String, String)>? turns;
     bool added = false;
     try {
+      if (draft != null && draft.caseFiles.isNotEmpty) {
+        setState(() => attachmentProgress = 0);
+        try {
+          await prepareCaseFiles(draft, token);
+        } on DioException catch (e) {
+          // A missing material does not invalidate the Agent session.
+          throw Failure(explain(e));
+        }
+        if (!mounted) return;
+      }
       if (conversations.id == null) {
+        final previous = conversations.key;
         final created = await api.post(
           path,
           agent
@@ -194,12 +245,20 @@ class _AiState extends State<AiPage> {
         );
         if (!mounted) return;
         conversations.created(created['id'] as String);
+        if (draft != null) {
+          mobileDrafts.remove(previous);
+          mobileDrafts[conversations.key] = draft;
+        }
       }
       final id = conversations.id!;
+      setState(() => attachmentProgress = null);
       turns = conversations.thread;
       final thread = turns;
       setState(() {
         thread.add((text, ''));
+        activeTurn = thread.length - 1;
+        activity?.attachments =
+            draft?.caseFiles.values.map((file) => file.name).toList() ?? [];
         added = true;
         input.clear();
       });
@@ -207,7 +266,13 @@ class _AiState extends State<AiPage> {
       if (!agent) {
         final answer = StringBuffer();
         try {
-          await for (final delta in api.chat(id, text, token)) {
+          await for (final delta in api.chat(
+            id,
+            text,
+            token,
+            thinking: draft == null ? null : draft.thinking ?? 'none',
+            onEvent: mobile ? mobileEvent : null,
+          )) {
             if (!mounted) return;
             answer.write(delta);
             setState(() => thread.last = (text, answer.toString()));
@@ -234,7 +299,14 @@ class _AiState extends State<AiPage> {
       } else {
         final job = await api.post('$path/$id/runs', {
           'message': text,
-          'externalScope': 'none',
+          'thinking': ?draft?.thinking,
+          'externalScope': draft?.caseFiles.isNotEmpty == true
+              ? 'approved_documents'
+              : 'none',
+          if (draft != null && draft.caseFiles.isNotEmpty) ...{
+            'documentsConfirmed': true,
+            'documentIds': draft.caseFiles.keys.toList(),
+          },
         }, cancel: token);
         run = job['runId'];
         if (!mounted) {
@@ -243,7 +315,7 @@ class _AiState extends State<AiPage> {
         setState(() {});
         var last = '', answer = '';
         bool done = false;
-        for (var attempt = 0; attempt < 3 && !done; attempt++) {
+        for (var attempt = 0; attempt < 3; attempt++) {
           try {
             await for (final (name, data, eventId) in api.events(
               run!,
@@ -254,6 +326,7 @@ class _AiState extends State<AiPage> {
                 return;
               }
               last = eventId;
+              if (mobile) mobileEvent(name, data);
               if (name == 'run.failed') {
                 throw const Failure('Agent 任务失败');
               }
@@ -264,13 +337,15 @@ class _AiState extends State<AiPage> {
               }
               if (name == 'message.delta') {
                 final choices = data['choices'] ?? data['response']?['choices'];
+                final first = choices is List ? choices.firstOrNull : null;
+                final delta = first is Map ? first['delta'] : null;
+                if (delta is Map && delta['role'] == 'tool') continue;
                 final chunk =
                     data['text'] ??
                     data['content'] ??
-                    (choices is List && choices.isNotEmpty
-                        ? (choices.first['delta']?['content'])
-                        : null);
-                if (chunk is String) answer += chunk;
+                    (delta is Map ? delta['content'] : null);
+                if (chunk is! String || chunk.isEmpty) continue;
+                answer += chunk;
                 setState(() => thread.last = (text, answer));
                 bottom();
               }
@@ -280,6 +355,7 @@ class _AiState extends State<AiPage> {
               rethrow;
             }
           }
+          if (done) break;
           final state = await api.get('/ai/runs/$run');
           if (state['status'] == 'failed') {
             throw Failure('任务结束：${state['errorCode'] ?? '执行失败'}');
@@ -290,6 +366,12 @@ class _AiState extends State<AiPage> {
         }
         thread.last = (text, answer);
       }
+      if (draft != null && activity != null) {
+        if (activity!.hasDetails || activity!.attachments.isNotEmpty) {
+          draft.details[activeTurn!] = activity!;
+        }
+        draft.caseFiles.clear();
+      }
       bottom();
     } catch (e) {
       if (added) {
@@ -298,6 +380,7 @@ class _AiState extends State<AiPage> {
       if (e is DioException && [403, 404].contains(e.response?.statusCode)) {
         final target = conversations.id;
         if (target != null) {
+          mobileDrafts.remove(conversations.key);
           conversations.forget(agent, target);
         } else if (agent) {
           conversations.pendingCase = null;
@@ -316,13 +399,24 @@ class _AiState extends State<AiPage> {
           busy = false;
           run = null;
           cancel = null;
+          activity = null;
+          activeTurn = null;
+          attachmentProgress = null;
         });
       }
     }
   }
 
+  Future<void> stop() async {
+    final token = cancel;
+    final id = run;
+    if (id != null) await api.post('/ai/runs/$id/cancel', {});
+    token?.cancel();
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (mobile) return buildMobile();
     final c = context;
     final keyboardOpen = MediaQuery.viewInsetsOf(c).bottom > 0;
     return Padding(
@@ -448,15 +542,7 @@ class _AiState extends State<AiPage> {
                 const ActivityIndicator()
               else if (busy)
                 TextButton(
-                  onPressed: cancel == null
-                      ? null
-                      : () => guard(c, () async {
-                          final token = cancel;
-                          if (run != null) {
-                            await api.post('/ai/runs/$run/cancel', {});
-                          }
-                          token?.cancel();
-                        }),
+                  onPressed: cancel == null ? null : () => guard(c, stop),
                   child: const Text('停止'),
                 )
               else

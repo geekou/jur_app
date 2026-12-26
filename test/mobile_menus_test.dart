@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:juriona/application.dart';
@@ -6,11 +7,14 @@ import 'package:prism_ui/prism_ui.dart';
 import 'app_test.dart' show Stub;
 
 class _HistoryApi extends Stub {
+  String? title = '合同咨询';
+  final changes = <String>[];
+
   @override
   Future<List<Json>> items(String path, [Json? query]) async {
     if (path == '/ai/chats') {
       return [
-        {'id': 'c1', 'title': '合同咨询'},
+        if (title != null) {'id': 'c1', 'title': title},
       ];
     }
     return super.items(path, query);
@@ -28,14 +32,30 @@ class _HistoryApi extends Stub {
     }
     return super.get(path, query);
   }
+
+  @override
+  Future<dynamic> request(
+    String method,
+    String path, {
+    Object? data,
+    Json? query,
+    ResponseType type = ResponseType.json,
+    CancelToken? cancel,
+    Json? headers,
+  }) async {
+    expect(path, '/ai/chats/c1');
+    changes.add(method);
+    title = method == 'DELETE' ? null : (data as Json)['title'];
+    return <String, dynamic>{};
+  }
 }
 
-Future<void> start(WidgetTester t, {bool mobile = true}) async {
+Future<void> start(WidgetTester t, {bool mobile = true, Stub? api}) async {
   await t.binding.setSurfaceSize(
     mobile ? const Size(375, 812) : const Size(1200, 820),
   );
   addTearDown(() => t.binding.setSurfaceSize(null));
-  await t.pumpWidget(JurionaApp(api: _HistoryApi(), mobile: mobile));
+  await t.pumpWidget(JurionaApp(api: api ?? _HistoryApi(), mobile: mobile));
   await t.pumpAndSettle();
 }
 
@@ -91,28 +111,48 @@ void main() {
     expect(t.widget<Library>(find.byType(Library)).kind, 'laws');
   });
 
-  testWidgets('手机 AI 弹窗切换历史、管理和恢复草稿', (t) async {
-    await start(t);
+  testWidgets('手机 AI 历史面板直接重命名和删除，恢复独立草稿', (t) async {
+    final api = _HistoryApi();
+    await start(t, api: api);
     t.widget<NavigationDock>(find.byType(NavigationDock)).onSelected(2);
     await t.pumpAndSettle();
     await t.enterText(find.byType(EditableText).last, '保留的草稿');
-    await openMenu(t);
-    await t.tap(item('合同咨询'));
+    await t.tap(find.byTooltip('历史会话'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('合同咨询'));
     await t.pumpAndSettle();
     expect(find.byType(PopupMenu), findsNothing);
     expect(find.text('答复一'), findsOneWidget);
-    await openMenu(t);
-    await t.tap(item('管理对话'));
+    await t.tap(find.byTooltip('历史会话'));
     await t.pumpAndSettle();
-    await t.tap(item('合同咨询'));
+    await t.tap(find.byTooltip('管理 合同咨询'));
     await t.pumpAndSettle();
-    expect(find.text('重命名'), findsOneWidget);
-    expect(find.text('删除'), findsOneWidget);
+    await t.tap(item('重命名'));
+    await t.pumpAndSettle();
+    final alert = find.byType(AlertDialog);
+    await t.enterText(
+      find.descendant(of: alert, matching: find.byType(EditableText)),
+      '新标题',
+    );
+    await t.tap(find.text('保存'));
+    await t.pumpAndSettle();
+    expect(api.changes, ['PATCH']);
+    await t.tap(find.byTooltip('管理 新标题'));
+    await t.pumpAndSettle();
+    await t.tap(item('删除'));
+    await t.pumpAndSettle();
     await t.tap(find.text('取消'));
     await t.pumpAndSettle();
-    await t.tap(item('完成管理'));
+    expect(api.changes, ['PATCH']);
+    await t.tap(find.byTooltip('管理 新标题'));
     await t.pumpAndSettle();
-    await t.tap(item('新建会话'));
+    await t.tap(item('删除'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('删除').last);
+    await t.pumpAndSettle();
+    expect(api.changes, ['PATCH', 'DELETE']);
+    expect(find.text('还没有历史会话'), findsOneWidget);
+    await t.tap(find.byTooltip('关闭历史会话'));
     await t.pumpAndSettle();
     expect(find.text('保留的草稿'), findsOneWidget);
   });

@@ -146,11 +146,15 @@ class Editor extends StatefulWidget {
 }
 
 class _EditorState extends State<Editor> {
+  String initialText(Field field) {
+    final text = widget.initial[field.id]?.toString() ?? field.initial;
+    // A calendar date may arrive as midnight UTC. Keep the original day.
+    return field.date ? text.split('T').first : text;
+  }
+
   late final values = {
     for (final f in widget.fields)
-      f.id: TextEditingController(
-        text: widget.initial[f.id]?.toString() ?? f.initial,
-      ),
+      f.id: TextEditingController(text: initialText(f)),
   };
   bool busy = false;
   String? error;
@@ -181,7 +185,14 @@ class _EditorState extends State<Editor> {
         if (f.required && v.trim().isEmpty) {
           throw Failure('请填写${f.label}');
         }
-        if (v.isNotEmpty && (f.instant || f.date)) {
+        if (f.instant || f.date) {
+          if (v.isEmpty) {
+            // PATCH: omit absent dates, explicitly clear a previously set date.
+            if ((widget.initial[f.id] ?? '').toString().isNotEmpty) {
+              body[f.id] = null;
+            }
+            continue;
+          }
           final d = DateTime.tryParse(v);
           if (d == null ||
               (f.instant ? timeOf(v) : day(d)) != v ||
@@ -192,11 +203,7 @@ class _EditorState extends State<Editor> {
             v = d.toUtc().toIso8601String();
           }
         }
-        if (v.isNotEmpty ||
-            (!f.secret &&
-                !f.instant &&
-                !f.date &&
-                widget.initial.containsKey(f.id))) {
+        if (v.isNotEmpty || (!f.secret && widget.initial.containsKey(f.id))) {
           body[f.id] = v;
         }
       }

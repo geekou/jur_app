@@ -26,6 +26,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>允许智律通拍摄你选择添加到 AI 对话的图片。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>允许智律通选择你要添加到 AI 对话的照片。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

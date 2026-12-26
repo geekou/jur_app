@@ -1,0 +1,734 @@
+part of '../application.dart';
+
+const _sendGlyph = Glyph([
+  GlyphPath('M12 20V4M5 11L12 4L19 11', role: GlyphRole.line),
+]);
+const _stopGlyph = Glyph([GlyphBox(6, 6, 18, 18, 2)]);
+const _writeGlyph = Glyph([
+  GlyphPath('M4 20L5 15L16 4L20 8L9 19Z', role: GlyphRole.line),
+]);
+const _expandGlyph = Glyph([
+  GlyphPath('M9 4H4V9M15 4H20V9M9 20H4V15M15 20H20V15', role: GlyphRole.line),
+]);
+const _trashGlyph = Glyph([
+  GlyphPath(
+    'M4 7H20M9 7V4H15V7M6 7L7 20H17L18 7M10 10V17M14 10V17',
+    role: GlyphRole.line,
+  ),
+]);
+
+const _efforts = {'none': '关闭', 'low': '低', 'high': '高', 'max': '最高'};
+
+class _MobileAiDraft {
+  String? thinking;
+  final files = <XFile>[];
+  final caseFiles = <String, _CaseAiFile>{};
+  final details = <int, _MobileAiActivity>{};
+}
+
+class _MobileAiActivity {
+  final started = Stopwatch()..start();
+  int? thinkingStart, thinkingEnd;
+  final tools = <String, String>{};
+  final returnedTools = <String>{};
+  List<String> attachments = [];
+
+  bool get hasDetails => thinkingStart != null || tools.isNotEmpty;
+  int get thinkingSeconds =>
+      ((thinkingEnd ?? started.elapsedMilliseconds) - thinkingStart!) ~/ 1000;
+
+  void record(String event, Json data) {
+    if (event == 'reasoning.delta' || event == 'thinking.started') {
+      thinkingStart ??= started.elapsedMilliseconds;
+    } else if (event == 'message.delta' ||
+        event == 'thinking.completed' ||
+        event == 'run.completed' ||
+        event == 'chat.completed') {
+      if (thinkingStart != null) thinkingEnd ??= started.elapsedMilliseconds;
+    }
+    if (event != 'agent.event' && event != 'message.delta') return;
+    final response = data['response'];
+    final choices = response is Map ? response['choices'] : data['choices'];
+    if (choices is! List) return;
+    for (final choice in choices.whereType<Map>()) {
+      for (final key in ['message', 'delta']) {
+        final message = choice[key];
+        if (message is! Map) continue;
+        final toolId = message['tool_id'];
+        if (message['role'] == 'tool' && toolId is String) {
+          returnedTools.add(toolId);
+        }
+        final calls = message['tool_calls'];
+        if (calls is List) {
+          for (final call in calls.whereType<Map>()) {
+            final id = call['id'];
+            final function = call['function'];
+            if (id is! String || id.isEmpty || function is! Map) continue;
+            tools.putIfAbsent(
+              id,
+              () =>
+                  const {
+                    'search_laws': '检索法规',
+                    'deepseek_web_search': '公开网络搜索',
+                    'deepseek_read_url': '读取公开网页',
+                    'get_case': '查询案件信息',
+                  }[function['name']] ??
+                  '调用工具',
+            );
+          }
+        }
+      }
+    }
+  }
+}
+
+extension _MobileAi on _AiState {
+  void mobileEvent(String name, Json data) {
+    if (!mounted || activity == null) return;
+    activity!.record(name, data);
+    if (name != 'message.delta') {
+      updateMobile(() {});
+      bottom();
+    }
+  }
+
+  void changeMode(bool next) {
+    if (busy || preparing || agent == next) return;
+    updateMobile(() {
+      conversations.toggle(this.input.text);
+      restoreDraft();
+    });
+  }
+
+  Widget buildMobile() {
+    final c = context;
+    final keyboard = MediaQuery.viewInsetsOf(c).bottom > 0;
+    final usableHeight =
+        MediaQuery.sizeOf(c).height - MediaQuery.viewInsetsOf(c).bottom;
+    final compact = usableHeight < 340;
+    final locked = busy || preparing;
+    return Column(
+      children: [
+        if (!compact)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+            child: Row(
+              children: [
+                icon(menuIcon, '历史会话', locked ? null : history),
+                Expanded(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 208),
+                      child: Semantics(
+                        label: 'AI 模式',
+                        child: SegmentedControl<bool>(
+                          segments: const [(false, '对话'), (true, 'Agent')],
+                          value: agent,
+                          onChanged: changeMode,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                icon(_writeGlyph, '新建会话', locked ? null : newConversation),
+                PopupAnchor(
+                  targetBuilder: (open) => icon(Glyphs.more, 'AI 更多操作', open),
+                  popupBuilder: (_) => PopupMenu(
+                    items: [
+                      PopupMenuItem(
+                        label: '写入提案',
+                        glyph: Glyphs.check,
+                        onPressed: () => showPage(c, '写入提案', Proposals(api)),
+                      ),
+                      if (!agent)
+                        PopupMenuItem(
+                          label: '刷新历史',
+                          glyph: refreshIcon,
+                          onPressed: locked ? null : refresh,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (agent && !keyboard)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: TonalButton(
+                glyph: caseIcon,
+                label: conversations.caseId == null
+                    ? (conversations.id == null ? '关联案件' : '未关联案件')
+                    : caseNames[conversations.caseId] ?? '已关联案件',
+                onPressed: locked || conversations.id != null ? null : pickCase,
+              ),
+            ),
+          ),
+        Expanded(child: messages.isEmpty ? mobileWelcome() : mobileMessages()),
+        if (error != null && !compact)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                error!,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyle.footnote
+                    .of(c)
+                    .copyWith(color: c.colorScheme.error),
+              ),
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+          child: mobileComposer(compact: compact),
+        ),
+        if (!keyboard)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: muted(c, 'AI 生成，待律师复核'),
+          ),
+      ],
+    );
+  }
+
+  Widget mobileWelcome() {
+    final c = context;
+    final suggestions = agent
+        ? const {
+            '整理案件时间线': '请按日期整理案件时间线，并指出需要补充核实的事实。',
+            '分析案件证据': '请梳理案件证据、证明目的及有待补强的环节。',
+            '制定办案计划': '请根据目前的案件阶段拟定办案计划和优先事项。',
+            '梳理争议焦点': '请梳理本案争议焦点，并列出每一项需要核实的事实。',
+          }
+        : const {
+            '合同审查': '请帮我审查下面的合同，按风险、原因和修改建议分项说明：\n',
+            '法律咨询': '我想咨询以下法律问题，请先指出还需要补充哪些事实：\n',
+            '文书起草': '请根据以下事实起草一份文书，并标出需要人工填写的内容：\n',
+            '法规检索': '请列出与下列问题相关的中国现行法律法规及待核对的条文：\n',
+          };
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: FadeThroughBox(
+          alignment: Alignment.center,
+          child: Column(
+            key: ValueKey(agent),
+            children: [
+              GlyphIcon(aiIcon, size: 40, color: c.colorScheme.primary),
+              gap,
+              Text(
+                agent ? '需要我协助处理什么？' : '今天想咨询什么？',
+                style: AppTextStyle.title2.of(c, emphasized: true),
+                textAlign: TextAlign.center,
+              ),
+              gap,
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final entry in suggestions.entries)
+                    TonalButton(
+                      label: entry.key,
+                      onPressed: busy || preparing
+                          ? null
+                          : () => fillComposer(entry.value),
+                    ),
+                ],
+              ),
+              gap,
+              Text(
+                agent ? '可先关联案件。历史消息仅显示本次登录期间的内容。' : '聊天记录由服务端保存，请勿输入未经授权的材料。',
+                style: AppTextStyle.footnote
+                    .of(c)
+                    .copyWith(color: c.colorScheme.onSurfaceVariant),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void fillComposer(String text) {
+    this.input.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  Widget mobileMessages() => Stack(
+    children: [
+      NotificationListener<ScrollNotification>(
+        onNotification: (notification) {
+          // Only user-driven scrolling changes whether new tokens follow the viewport.
+          if (notification.depth == 0 &&
+              (notification is UserScrollNotification ||
+                  notification is ScrollUpdateNotification &&
+                      notification.dragDetails != null)) {
+            final next = notification.metrics.extentAfter < 48;
+            if (next != followLatest) updateMobile(() => followLatest = next);
+          }
+          return false;
+        },
+        child: ListView.builder(
+          controller: mobileScroll,
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+          itemCount: messages.length,
+          itemBuilder: (_, index) {
+            final (question, answer) = messages[index];
+            final live = activity != null && index == activeTurn;
+            final details = live ? activity : mobileDraft.details[index];
+            return mobileTurn(question, answer, details, live);
+          },
+        ),
+      ),
+      if (!followLatest)
+        Positioned(
+          right: 16,
+          bottom: 8,
+          child: IconButton.filled(
+            tooltip: '回到最新',
+            icon: const GlyphIcon(Glyphs.chevronDown),
+            onPressed: () {
+              updateMobile(() => followLatest = true);
+              if (mobileScroll.hasClients) {
+                final end = mobileScroll.position.maxScrollExtent;
+                final duration = context.motionDuration(commonDuration);
+                if (duration == Duration.zero) {
+                  mobileScroll.jumpTo(end);
+                } else {
+                  unawaited(
+                    mobileScroll.animateTo(
+                      end,
+                      duration: duration,
+                      curve: Easing.standardDecelerate,
+                    ),
+                  );
+                }
+              }
+            },
+          ),
+        ),
+    ],
+  );
+
+  Widget mobileTurn(
+    String question,
+    String answer,
+    _MobileAiActivity? details,
+    bool live,
+  ) {
+    final c = context;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LayoutBuilder(
+            builder: (c, box) => Align(
+              alignment: Alignment.centerRight,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: box.maxWidth * .78),
+                child: ContextMenuRegion(
+                  menuItems: [
+                    PopupMenuItem(
+                      label: '复制',
+                      glyph: Glyphs.copy,
+                      onPressed: () => copyMessage(question),
+                    ),
+                    PopupMenuItem(
+                      label: '编辑后发送',
+                      glyph: _writeGlyph,
+                      onPressed: busy || preparing
+                          ? null
+                          : () => editFromMessage(question),
+                    ),
+                  ],
+                  child: panel(
+                    c,
+                    Text(question, style: AppTextStyle.body.of(c)),
+                    active: true,
+                    inset: 12,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (details != null && details.attachments.isNotEmpty)
+            Align(
+              alignment: Alignment.centerRight,
+              child: muted(c, details.attachments.join(' · ')),
+            ),
+          gap,
+          if (details?.hasDetails == true) _AiActivityView(details!),
+          if (answer.isEmpty)
+            Row(
+              spacing: 8,
+              children: [
+                const SizedBox.square(
+                  dimension: 16,
+                  child: ActivityIndicator(),
+                ),
+                muted(c, '正在生成回答…'),
+              ],
+            )
+          else
+            _ChatMarkdown(answer),
+          if (!live && answer.isNotEmpty)
+            Row(
+              children: [
+                icon(Glyphs.copy, '复制回答', () => copyMessage(answer)),
+                icon(
+                  Glyphs.check,
+                  '拟为写入提案',
+                  () => propose(c, api, answer, conversations.caseId),
+                ),
+                PopupAnchor(
+                  targetBuilder: (open) => icon(Glyphs.more, '消息操作', open),
+                  popupBuilder: (_) => PopupMenu(
+                    items: [
+                      PopupMenuItem(
+                        label: '重新生成',
+                        glyph: refreshIcon,
+                        onPressed: busy || preparing
+                            ? null
+                            : () => regenerate(question),
+                      ),
+                      PopupMenuItem(
+                        label: '编辑原问题',
+                        glyph: _writeGlyph,
+                        onPressed: busy || preparing
+                            ? null
+                            : () => editFromMessage(question),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  void copyMessage(String text) =>
+      guard(context, () => Clipboard.setData(ClipboardData(text: text)));
+
+  void editFromMessage(String text) => guard(context, () async {
+    if (this.input.text.trim().isNotEmpty &&
+        this.input.text != text &&
+        !await confirm(context, '替换输入草稿？', '会用这条历史消息替换当前输入框的文字。')) {
+      return;
+    }
+    if (mounted) fillComposer(text);
+  });
+
+  void regenerate(String question) => guard(context, () async {
+    if (this.input.text.trim().isNotEmpty ||
+        mobileDraft.files.isNotEmpty ||
+        mobileDraft.caseFiles.isNotEmpty) {
+      await notify(context, '请先处理输入框中的草稿和附件。');
+      return;
+    }
+    if (!await confirm(
+          context,
+          '重新生成回答？',
+          '将以新消息再次发送原问题，不重新附加文件，也不会替换旧回答。',
+          action: '重新生成',
+        ) ||
+        !mounted) {
+      return;
+    }
+    fillComposer(question);
+    await send();
+  });
+
+  Widget mobileComposer({required bool compact}) {
+    final c = context;
+    final draft = mobileDraft;
+    final locked = busy || preparing;
+    return Surface(
+      shape: AppShape.xxl,
+      color: SurfaceLevel.card.colorOf(c.colorScheme),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!compact &&
+                (draft.files.isNotEmpty || draft.caseFiles.isNotEmpty))
+              attachmentStrip(draft, locked),
+            if (!compact && attachmentProgress != null)
+              LinearProgressIndicator(value: attachmentProgress),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(7, 4, 2, 2),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: this.input,
+                      enabled: !locked,
+                      minLines: 1,
+                      maxLines: compact ? 1 : 6,
+                      enableIMEPersonalizedLearning: false,
+                      decoration: InputDecoration.collapsed(
+                        hintText: agent ? '描述 Agent 要处理的任务' : '输入问题…',
+                      ),
+                    ),
+                  ),
+                  if (!compact)
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: this.input,
+                      builder: (_, value, _) => value.text.isEmpty
+                          ? const SizedBox.shrink()
+                          : icon(
+                              _expandGlyph,
+                              '全屏编辑',
+                              locked ? null : expandComposer,
+                            ),
+                    ),
+                ],
+              ),
+            ),
+            Row(
+              spacing: 4,
+              children: [
+                icon(plusIcon, '添加附件', locked ? null : addAttachment),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      spacing: 6,
+                      children: agent
+                          ? [
+                              Chip(
+                                label: '模型',
+                                onPressed: locked ? null : showModel,
+                              ),
+                              PopupAnchor(
+                                targetBuilder: (open) => Chip(
+                                  label:
+                                      '强度：${_efforts[draft.thinking] ?? '默认'}',
+                                  onPressed: locked ? null : open,
+                                ),
+                                popupBuilder: (_) => PopupMenu(
+                                  items: [
+                                    PopupMenuItem(
+                                      label: '账号默认',
+                                      checked: draft.thinking == null,
+                                      onPressed: () => updateMobile(
+                                        () => draft.thinking = null,
+                                      ),
+                                    ),
+                                    for (final option in _efforts.entries)
+                                      PopupMenuItem(
+                                        label: option.value,
+                                        checked: draft.thinking == option.key,
+                                        onPressed: () => updateMobile(
+                                          () => draft.thinking = option.key,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ]
+                          : [
+                              Chip(
+                                label: '深度思考',
+                                selected: draft.thinking == 'high',
+                                onPressed: locked
+                                    ? null
+                                    : () {
+                                        updateMobile(
+                                          () => draft.thinking =
+                                              draft.thinking == 'high'
+                                              ? 'none'
+                                              : 'high',
+                                        );
+                                      },
+                              ),
+                              Chip(
+                                label: '智能搜索',
+                                onPressed: locked
+                                    ? null
+                                    : () => notify(
+                                        c,
+                                        '当前服务的普通对话接口暂不支持 DeepSeek 公开搜索。这次不会发送搜索请求。',
+                                      ),
+                              ),
+                            ],
+                    ),
+                  ),
+                ),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: this.input,
+                  builder: (_, value, _) {
+                    final sending = cancel != null;
+                    final enabled =
+                        sending || !locked && value.text.trim().isNotEmpty;
+                    return IconButton.filled(
+                      key: ValueKey((sending, enabled)),
+                      tooltip: sending ? '停止生成' : '发送',
+                      icon: GlyphIcon(sending ? _stopGlyph : _sendGlyph),
+                      onPressed: !enabled
+                          ? null
+                          : sending
+                          ? () => guard(c, stop)
+                          : send,
+                    );
+                  },
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void showModel() => guard(context, () async {
+    final c = context;
+    await showSheet<void>(
+      context: c,
+      builder: (_) => Remote(
+        () => api.get('/me/ai-profile'),
+        (ctx, profile, _) => Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              heading(ctx, 'Agent 模型'),
+              tile(
+                ctx,
+                (profile['model'] ?? '账号默认').toString(),
+                sub: '当前账号配置',
+                glyph: Glyphs.check,
+                selected: true,
+              ),
+              muted(ctx, '当前接口使用账号默认模型，暂不支持在会话内切换。'),
+            ],
+          ),
+        ),
+      ),
+    );
+  });
+
+  void expandComposer() async {
+    final result = await showPage<String>(
+      context,
+      '编辑消息',
+      _AiTextEditor(this.input.text),
+    );
+    if (mounted && result != null) fillComposer(result);
+  }
+}
+
+class _AiTextEditor extends StatefulWidget {
+  const _AiTextEditor(this.text);
+  final String text;
+
+  @override
+  State<_AiTextEditor> createState() => _AiTextEditorState();
+}
+
+class _AiTextEditorState extends State<_AiTextEditor> {
+  late final controller = TextEditingController(text: widget.text);
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: TextField(
+            controller: controller,
+            autofocus: true,
+            expands: true,
+            minLines: null,
+            maxLines: null,
+            textAlignVertical: TextAlignVertical.top,
+            enableIMEPersonalizedLearning: false,
+            decoration: const InputDecoration(hintText: '输入消息'),
+          ),
+        ),
+        gap,
+        FilledButton(
+          onPressed: () => Navigator.pop(context, controller.text),
+          child: const Text('完成'),
+        ),
+      ],
+    ),
+  );
+}
+
+class _AiActivityView extends StatefulWidget {
+  const _AiActivityView(this.activity);
+  final _MobileAiActivity activity;
+  @override
+  State<_AiActivityView> createState() => _AiActivityViewState();
+}
+
+class _AiActivityViewState extends State<_AiActivityView> {
+  bool expanded = false;
+  @override
+  Widget build(BuildContext c) {
+    final info = widget.activity;
+    final summary = join([
+      if (info.thinkingStart != null)
+        info.thinkingEnd == null ? '正在思考' : '已完成思考 · ${info.thinkingSeconds} 秒',
+      if (info.tools.isNotEmpty) '已调用 ${info.tools.length} 次工具',
+    ]);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            expanded: expanded,
+            child: TonalButton(
+              label: summary,
+              glyph: expanded ? Glyphs.chevronDown : Glyphs.chevronForward,
+              onPressed: () => setState(() => expanded = !expanded),
+            ),
+          ),
+          AnimatedSize(
+            duration: c.motionDuration(commonDuration),
+            curve: Easing.standard,
+            alignment: Alignment.topLeft,
+            child: !expanded
+                ? const SizedBox.shrink()
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 6, 0, 4),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (info.thinkingStart != null)
+                          muted(c, '思考状态由服务端返回。下方正文为最终回答。'),
+                        for (final tool in info.tools.entries)
+                          muted(
+                            c,
+                            '• ${tool.value}${info.returnedTools.contains(tool.key) ? ' · 已返回' : ''}',
+                          ),
+                      ],
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}

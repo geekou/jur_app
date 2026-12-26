@@ -240,11 +240,17 @@ class JurionaApi {
       ((await get(path, query))['items'] as List? ?? []).cast<Json>();
   Future<dynamic> post(String path, Json body, {CancelToken? cancel}) =>
       request('POST', path, data: body, cancel: cancel);
-  Stream<String> chat(String id, String text, CancelToken cancel) async* {
+  Stream<String> chat(
+    String id,
+    String text,
+    CancelToken cancel, {
+    String? thinking,
+    void Function(String, Json)? onEvent,
+  }) async* {
     final result = await request(
       'POST',
       '/ai/chats/$id/messages',
-      data: {'message': text, 'stream': true},
+      data: {'message': text, 'stream': true, 'thinking': ?thinking},
       type: ResponseType.stream,
       cancel: cancel,
     ) as ResponseBody;
@@ -256,7 +262,7 @@ class JurionaApi {
       yield data['answer'] as String;
       return;
     }
-    yield* chatDeltas(result.stream);
+    yield* chatDeltas(result.stream, onEvent: onEvent);
   }
 
   Stream<(String, Json, String)> events(
@@ -299,8 +305,12 @@ Stream<(String, Json, String)> parseEvents(Stream<List<int>> source) async* {
   }
 }
 
-Stream<String> chatDeltas(Stream<List<int>> source) async* {
+Stream<String> chatDeltas(
+  Stream<List<int>> source, {
+  void Function(String, Json)? onEvent,
+}) async* {
   await for (final (name, data, _) in parseEvents(source)) {
+    onEvent?.call(name, data);
     switch (name) {
       case 'message.delta':
         yield data['text'] as String;
