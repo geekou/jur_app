@@ -97,68 +97,76 @@ class _ShellState extends State<AppShell> {
     }
   }
 
-  Widget topActions(BuildContext c) => TonalButtonGroup(
-    size: TonalButtonSize.section,
-    children: [
-      PopupAnchor(
-        targetBuilder: (open) => icon(plusIcon, '新建', open),
-        popupBuilder: (_) => PopupMenu(
-          items: [
-            PopupMenuItem(
-              label: '新建案件',
-              glyph: caseIcon,
-              onPressed: () => quickCreate(c, 0),
-            ),
-            PopupMenuItem(
-              label: '新建客户',
-              glyph: personIcon,
-              onPressed: () => quickCreate(c, 1),
-            ),
-            PopupMenuItem(
-              label: '新建待办',
-              glyph: calendarIcon,
-              onPressed: () => quickCreate(c, 2),
-            ),
-            PopupMenuItem(
-              label: '新建流水',
-              glyph: cashIcon,
-              onPressed: () => quickCreate(c, 3),
-            ),
-          ],
-        ),
-      ),
-      PopupAnchor(
-        placement: PopupPlacement.overAnchorEnd,
-        targetBuilder: (open) => icon(Glyphs.search, '搜索', open),
-        popupBuilder: (_) => GlobalSearchPanel(
-          api,
-          onSelected: (result) => openSearchResult(c, result),
-        ),
-      ),
-      PopupAnchor(
-        targetBuilder: (open) => icon(Glyphs.more, '更多', open),
-        popupBuilder: (context) {
-          final dark = context.colorScheme.brightness == Brightness.dark;
-          return PopupMenu(
-            items: [
-              PopupMenuItem(
-                label: '刷新',
-                glyph: refreshIcon,
-                onPressed: refreshCurrent,
-              ),
-              PopupMenuItem(
-                label: dark ? '切换到浅色' : '切换到深色',
-                glyph: settingsIcon,
-                onPressed: () => widget.onThemeModeChanged(
-                  dark ? ThemeMode.light : ThemeMode.dark,
+  Widget topActions(BuildContext c, {bool mobileAi = false}) =>
+      TonalButtonGroup(
+        size: TonalButtonSize.section,
+        children: [
+          PopupAnchor(
+            targetBuilder: (open) => icon(plusIcon, '新建', open),
+            popupBuilder: (_) => PopupMenu(
+              items: [
+                PopupMenuItem(
+                  label: '新建案件',
+                  glyph: caseIcon,
+                  onPressed: () => quickCreate(c, 0),
                 ),
-              ),
-            ],
-          );
-        },
-      ),
-    ],
-  );
+                PopupMenuItem(
+                  label: '新建客户',
+                  glyph: personIcon,
+                  onPressed: () => quickCreate(c, 1),
+                ),
+                PopupMenuItem(
+                  label: '新建待办',
+                  glyph: calendarIcon,
+                  onPressed: () => quickCreate(c, 2),
+                ),
+                PopupMenuItem(
+                  label: '新建流水',
+                  glyph: cashIcon,
+                  onPressed: () => quickCreate(c, 3),
+                ),
+              ],
+            ),
+          ),
+          PopupAnchor(
+            placement: PopupPlacement.overAnchorEnd,
+            targetBuilder: (open) => icon(Glyphs.search, '搜索', open),
+            popupBuilder: (_) => GlobalSearchPanel(
+              api,
+              onSelected: (result) => openSearchResult(c, result),
+            ),
+          ),
+          PopupAnchor(
+            targetBuilder: (open) => icon(Glyphs.more, '更多', open),
+            popupBuilder: (context) {
+              final dark = context.colorScheme.brightness == Brightness.dark;
+              return PopupMenu(
+                items: [
+                  PopupMenuItem(
+                    label: '刷新',
+                    glyph: refreshIcon,
+                    onPressed: refreshCurrent,
+                  ),
+                  PopupMenuItem(
+                    label: dark ? '切换到浅色' : '切换到深色',
+                    glyph: settingsIcon,
+                    onPressed: () => widget.onThemeModeChanged(
+                      dark ? ThemeMode.light : ThemeMode.dark,
+                    ),
+                  ),
+                  if (mobileAi)
+                    PopupMenuItem(
+                      section: const PopupMenuSection(),
+                      label: '写入提案',
+                      glyph: Glyphs.check,
+                      onPressed: () => showPage(c, '写入提案', Proposals(api)),
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
+      );
   @override
   Widget build(BuildContext context) {
     final c = context,
@@ -231,7 +239,11 @@ class _ShellState extends State<AppShell> {
                 key: ValueKey('$generation/$index/$section/$law'),
                 child: content,
               ),
-              AiPage(api, key: aiKey),
+              AiPage(
+                api,
+                key: aiKey,
+                mobileActions: (ctx) => topActions(ctx, mobileAi: true),
+              ),
             ],
           ),
         ),

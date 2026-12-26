@@ -73,9 +73,8 @@ String explain(Object e) {
         'AI_ATTACHMENT_TOO_LARGE' => '单个附件不能超过 8 MiB',
         'AI_ATTACHMENT_UNSUPPORTED' => '当前文件格式不受支持',
         'AI_ATTACHMENT_UPLOAD_FAILED' => 'DeepSeek 未能处理附件，可保留草稿重试',
-        'CHAT_SEARCH_UNAVAILABLE' => '智能搜索需要连接官方 DeepSeek 服务',
-        'CHAT_SEARCH_FAILED' => 'DeepSeek 搜索失败，本次没有生成回答',
-        'PUBLIC_SEARCH_CONFIRMATION_REQUIRED' => '请确认发送到公开搜索服务的检索词',
+        'CHAT_SEARCH_UNAVAILABLE' => '智能搜索需要官方 DeepSeek 服务与 deepseek-flash 模型',
+        'PUBLIC_SEARCH_CONFIRMATION_REQUIRED' => '请在输入框开启智能搜索后再发送',
         'EXTERNAL_CONFIRMATION_REQUIRED' => '请先确认允许外发附件',
         'PAYMENT_EXCEEDS_BALANCE' => '付款金额超过未收余额',
         'INVALID_PASSWORD' => '请检查密码，至少需要 10 个字符',
@@ -261,7 +260,7 @@ class JurionaApi {
     String text,
     CancelToken cancel, {
     String? thinking,
-    String? searchQuery,
+    bool webSearch = false,
     List<String> attachmentIds = const [],
     void Function(String, Json)? onEvent,
   }) async* {
@@ -274,10 +273,7 @@ class JurionaApi {
           'message': text,
           'stream': true,
           'thinking': ?thinking,
-          if (searchQuery != null) ...{
-            'searchQuery': searchQuery,
-            'publicSearchConfirmed': true,
-          },
+          if (webSearch) ...{'webSearch': true, 'publicSearchConfirmed': true},
           if (attachmentIds.isNotEmpty) 'attachmentIds': attachmentIds,
         },
         type: ResponseType.stream,

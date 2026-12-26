@@ -37,9 +37,7 @@ void main() {
     t.widget<NavigationDock>(find.byType(NavigationDock)).onSelected(2);
     await t.pumpAndSettle();
     await t.enterText(find.byType(EditableText).last, '普通问题');
-    t
-        .widget<SegmentedControl<bool>>(find.byType(SegmentedControl<bool>))
-        .onChanged(true);
+    await t.tap(find.bySemanticsLabel('切换到Agent'));
     await t.pumpAndSettle();
     expect(find.text('普通问题'), findsNothing);
     await t.tap(find.text('关联案件'));
@@ -53,9 +51,7 @@ void main() {
     expect(find.text('Agent 会话'), findsOneWidget);
     await t.tap(find.text('新建会话').last);
     await t.pumpAndSettle();
-    t
-        .widget<SegmentedControl<bool>>(find.byType(SegmentedControl<bool>))
-        .onChanged(false);
+    await t.tap(find.bySemanticsLabel('切换到对话'));
     await t.pumpAndSettle();
     expect(find.text('普通问题'), findsOneWidget);
   });
@@ -204,9 +200,7 @@ void main() {
       go(mobile ? 2 : 6);
       await t.pumpAndSettle();
       if (mobile) {
-        t
-            .widget<SegmentedControl<bool>>(find.byType(SegmentedControl<bool>))
-            .onChanged(true);
+        await t.tap(find.bySemanticsLabel('切换到Agent'));
         await t.pumpAndSettle();
         expect(find.text('模型'), findsOneWidget);
       } else {

@@ -218,9 +218,7 @@ void main() {
       await start(t, api);
       t.widget<NavigationDock>(find.byType(NavigationDock)).onSelected(2);
       await t.pumpAndSettle();
-      t
-          .widget<SegmentedControl<bool>>(find.byType(SegmentedControl<bool>))
-          .onChanged(true);
+      await t.tap(find.bySemanticsLabel('切换到Agent'));
       await t.pumpAndSettle();
       await t.enterText(find.byType(EditableText).last, '分析案情');
       await t.pump();

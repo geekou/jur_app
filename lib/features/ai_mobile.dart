@@ -10,6 +10,20 @@ const _writeGlyph = Glyph([
 const _expandGlyph = Glyph([
   GlyphPath('M9 4H4V9M15 4H20V9M9 20H4V15M15 20H20V15', role: GlyphRole.line),
 ]);
+const _chatGlyph = Glyph([
+  GlyphPath(
+    'M5 4H19Q22 4 22 7V14Q22 17 19 17H11L6 21V17H5Q2 17 2 14V7Q2 4 5 4Z',
+    role: GlyphRole.line,
+  ),
+  GlyphPath('M7 9H17M7 12H14', role: GlyphRole.line),
+]);
+const _webGlyph = Glyph([
+  GlyphCircle(12, 12, 9, role: GlyphRole.line),
+  GlyphPath(
+    'M3 12H21M12 3C7 7 7 17 12 21C17 17 17 7 12 3Z',
+    role: GlyphRole.line,
+  ),
+]);
 const _trashGlyph = Glyph([
   GlyphPath(
     'M4 7H20M9 7V4H15V7M6 7L7 20H17L18 7M10 10V17M14 10V17',
@@ -35,6 +49,8 @@ class _MobileAiActivity {
   final returnedTools = <String>{};
   List<String> attachments = [];
   List<_AiSource>? sources;
+  String? citedAnswer;
+  bool searching = false;
 
   void loadHistory(Json row) {
     if (row['attachments'] case final List values) {
@@ -57,7 +73,10 @@ class _MobileAiActivity {
   void record(String event, Json data) {
     if (event == 'search.completed' && data['sources'] is List) {
       sources = _AiSource.parse(data['sources']);
+      citedAnswer = data['answer'] as String?;
+      searching = false;
     }
+    if (event == 'search.started') searching = true;
     if (event == 'reasoning.delta' || event == 'thinking.started') {
       thinkingStart ??= started.elapsedMilliseconds;
     } else if (event == 'message.delta' ||
@@ -168,39 +187,24 @@ extension _MobileAi on _AiState {
             child: Row(
               children: [
                 icon(menuIcon, '历史会话', locked ? null : history),
-                Expanded(
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 208),
-                      child: Semantics(
-                        label: 'AI 模式',
-                        child: SegmentedControl<bool>(
-                          segments: const [(false, '对话'), (true, 'Agent')],
-                          value: agent,
-                          onChanged: changeMode,
-                        ),
-                      ),
+                Flexible(
+                  flex: 12,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: _AiModeSwitch(
+                      agent: agent,
+                      onChanged: locked ? null : changeMode,
                     ),
                   ),
                 ),
-                icon(_writeGlyph, '新建会话', locked ? null : newConversation),
-                PopupAnchor(
-                  targetBuilder: (open) => icon(Glyphs.more, 'AI 更多操作', open),
-                  popupBuilder: (_) => PopupMenu(
-                    items: [
-                      PopupMenuItem(
-                        label: '写入提案',
-                        glyph: Glyphs.check,
-                        onPressed: () => showPage(c, '写入提案', Proposals(api)),
-                      ),
-                      PopupMenuItem(
-                        label: '刷新历史',
-                        glyph: refreshIcon,
-                        onPressed: locked ? null : refresh,
-                      ),
-                    ],
-                  ),
+                IconButton(
+                  tooltip: '新建会话',
+                  icon: const GlyphIcon(_writeGlyph),
+                  iconSize: 19,
+                  onPressed: locked ? null : newConversation,
                 ),
+                const Spacer(),
+                widget.mobileActions(c),
               ],
             ),
           ),
@@ -235,7 +239,7 @@ extension _MobileAi on _AiState {
             ),
           ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+          padding: EdgeInsets.fromLTRB(12, 4, 12, compact ? 4 : 8),
           child: mobileComposer(compact: compact),
         ),
         if (!keyboard)
@@ -418,6 +422,7 @@ extension _MobileAi on _AiState {
               child: muted(c, details.attachments.join(' · ')),
             ),
           gap,
+          if (details?.searching == true) muted(c, 'DeepSeek 正在联网搜索…'),
           if (details?.hasDetails == true) _AiActivityView(details!),
           if (answer.isEmpty)
             Row(
@@ -523,13 +528,18 @@ extension _MobileAi on _AiState {
 
   Widget mobileComposer({required bool compact}) {
     final c = context;
+    final colors = c.colorScheme;
     final draft = mobileDraft;
     final locked = busy || preparing;
     return Surface(
-      shape: AppShape.xxl,
-      color: SurfaceLevel.card.colorOf(c.colorScheme),
+      shape: AppShape.xxl.copyWith(
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: .55)),
+      ),
+      color: SurfaceLevel.card.colorOf(colors),
+      elevation: 8,
+      shadowColor: colors.shadow.withValues(alpha: .42),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
+        padding: EdgeInsets.fromLTRB(10, compact ? 5 : 10, 10, compact ? 4 : 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -540,7 +550,12 @@ extension _MobileAi on _AiState {
             if (!compact && attachmentProgress != null)
               LinearProgressIndicator(value: attachmentProgress),
             Padding(
-              padding: const EdgeInsets.fromLTRB(7, 4, 2, 2),
+              padding: EdgeInsets.fromLTRB(
+                6,
+                compact ? 2 : 6,
+                2,
+                compact ? 2 : 8,
+              ),
               child: Row(
                 children: [
                   Expanded(
@@ -549,9 +564,10 @@ extension _MobileAi on _AiState {
                       enabled: !locked,
                       minLines: 1,
                       maxLines: compact ? 1 : 6,
+                      style: AppTextStyle.body.of(c),
                       enableIMEPersonalizedLearning: false,
                       decoration: InputDecoration.collapsed(
-                        hintText: agent ? '描述 Agent 要处理的任务' : '输入问题…',
+                        hintText: agent ? '描述 Agent 要处理的任务' : '发消息…',
                       ),
                     ),
                   ),
@@ -572,7 +588,6 @@ extension _MobileAi on _AiState {
             Row(
               spacing: 4,
               children: [
-                icon(plusIcon, '添加附件', locked ? null : addAttachment),
                 Expanded(
                   child: SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
@@ -618,8 +633,9 @@ extension _MobileAi on _AiState {
                               ),
                             ]
                           : [
-                              Chip(
+                              _AiComposerOption(
                                 label: '深度思考',
+                                glyph: aiIcon,
                                 selected: draft.thinking == 'high',
                                 onPressed: locked
                                     ? null
@@ -632,9 +648,11 @@ extension _MobileAi on _AiState {
                                         );
                                       },
                               ),
-                              Chip(
+                              _AiComposerOption(
                                 label: '智能搜索',
+                                glyph: _webGlyph,
                                 selected: draft.search,
+                                hint: '启用后，DeepSeek 可根据对话内容联网搜索',
                                 onPressed: locked
                                     ? null
                                     : () => updateMobile(
@@ -645,6 +663,7 @@ extension _MobileAi on _AiState {
                     ),
                   ),
                 ),
+                attachmentMenu(locked: locked),
                 ValueListenableBuilder<TextEditingValue>(
                   valueListenable: this.input,
                   builder: (_, value, _) {
@@ -716,23 +735,132 @@ extension _MobileAi on _AiState {
     );
     if (mounted && result != null) fillComposer(result);
   }
+}
 
-  Future<String?> reviewSearchQuery() async {
-    String? query;
-    final confirmed = await edit(
-      context,
-      '确认公开检索词',
-      const [Field('query', '公开检索词', required: true, lines: 3)],
-      (body) async {
-        final text = body['query'] as String;
-        if (text.runes.length > 500) throw const Failure('检索词不能超过 500 个字符');
-        query = text;
-      },
-      note: '只有这里填写的检索词会发送给 DeepSeek 公开搜索。请勿填写姓名、案号或其他涉密信息。',
-      submit: '确认检索',
-      bottomSheet: true,
+class _AiModeSwitch extends StatelessWidget {
+  const _AiModeSwitch({required this.agent, required this.onChanged});
+  final bool agent;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext c) {
+    final colors = c.colorScheme;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 126),
+      child: Surface(
+        shape: AppShape.full,
+        color: SurfaceLevel.block.colorOf(colors),
+        child: Padding(
+          padding: const EdgeInsets.all(2),
+          child: Row(
+            children: [
+              for (final (mode, name, glyph) in const [
+                (false, '对话', _chatGlyph),
+                (true, 'Agent', aiIcon),
+              ])
+                Expanded(
+                  flex: mode == agent ? 2 : 1,
+                  child: Semantics(
+                    label: '切换到$name',
+                    selected: mode == agent,
+                    child: PressSurface(
+                      shape: AppShape.full,
+                      fill: mode == agent
+                          ? colors.primaryContainer
+                          : const Color(0x00000000),
+                      foreground: mode == agent
+                          ? colors.onPrimaryContainer
+                          : colors.onSurfaceVariant,
+                      selected: mode == agent,
+                      look: PressLook.tint,
+                      minimum: const BoxConstraints(minHeight: 34),
+                      onPressed: onChanged == null
+                          ? null
+                          : () => onChanged!(mode),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        spacing: 4,
+                        children: [
+                          GlyphIcon(glyph, size: 15),
+                          if (mode == agent)
+                            Flexible(
+                              child: Text(
+                                name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTextStyle.footnote
+                                    .of(c, emphasized: true)
+                                    .copyWith(color: colors.onPrimaryContainer),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
-    return confirmed ? query : null;
+  }
+}
+
+class _AiComposerOption extends StatelessWidget {
+  const _AiComposerOption({
+    required this.label,
+    required this.glyph,
+    required this.selected,
+    required this.onPressed,
+    this.hint,
+  });
+  final String label;
+  final Glyph glyph;
+  final bool selected;
+  final VoidCallback? onPressed;
+  final String? hint;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    final ink = onPressed == null
+        ? colors.onSurfaceVariant.withValues(alpha: .55)
+        : selected
+        ? colors.primary
+        : colors.onSurfaceVariant;
+    return Semantics(
+      hint: hint,
+      child: PressSurface(
+        selected: selected,
+        shape: AppShape.full,
+        side: BorderSide(
+          color: selected
+              ? colors.primary.withValues(alpha: .22)
+              : colors.outlineVariant.withValues(alpha: .65),
+        ),
+        fill: selected
+            ? colors.primaryContainer
+            : SurfaceLevel.block.colorOf(colors),
+        foreground: ink,
+        look: PressLook.tint,
+        tapTarget: const Size(44, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        onPressed: onPressed,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 4,
+          children: [
+            GlyphIcon(glyph, size: 16, color: ink),
+            Text(
+              label,
+              style: AppTextStyle.footnote
+                  .of(context, emphasized: true)
+                  .copyWith(color: ink),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

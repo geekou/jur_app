@@ -187,50 +187,41 @@ extension _AiAttachments on _AiState {
     }
   }
 
-  void addAttachment() => guard(context, () async {
+  Widget attachmentMenu({required bool locked}) => PopupAnchor(
+    targetBuilder: (open) => icon(plusIcon, '添加附件', locked ? null : open),
+    popupBuilder: (_) => PopupMenu(
+      items: [
+        for (final (source, title, glyph) in const [
+          (_AttachmentSource.camera, '拍照', _cameraGlyph),
+          (_AttachmentSource.gallery, '从相册选择', _photoGlyph),
+          (_AttachmentSource.file, '选择文件', lawIcon),
+        ])
+          PopupMenuItem(
+            label: title,
+            glyph: glyph,
+            onPressed: () => addAttachment(source),
+          ),
+        if (agent)
+          PopupMenuItem(
+            section: const PopupMenuSection(),
+            label: '从案件材料中选择',
+            glyph: caseIcon,
+            subtitle: conversations.caseId == null ? '请先关联案件' : null,
+            onPressed: conversations.caseId == null
+                ? null
+                : () => addAttachment(_AttachmentSource.caseDocument),
+          ),
+      ],
+    ),
+  );
+
+  void addAttachment(_AttachmentSource source) => guard(context, () async {
+    if (busy || preparing) return;
     final c = context;
     final key = conversations.key;
     final caseId = conversations.caseId;
+    if (source == _AttachmentSource.caseDocument && caseId == null) return;
     FocusScope.of(c).unfocus();
-    final source = await showSheet<_AttachmentSource>(
-      context: c,
-      props: const SheetProps(detents: [.52, .8]),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            heading(ctx, '添加附件'),
-            for (final (value, title, glyph) in const [
-              (_AttachmentSource.camera, '拍照', _cameraGlyph),
-              (_AttachmentSource.gallery, '从相册选择', _photoGlyph),
-              (_AttachmentSource.file, '选择文件', lawIcon),
-            ])
-              tile(
-                ctx,
-                title,
-                glyph: glyph,
-                tap: () => Navigator.pop(ctx, value),
-              ),
-            if (key.agent)
-              tile(
-                ctx,
-                '从案件材料中选择',
-                glyph: caseIcon,
-                sub: caseId == null ? '请先关联案件' : '仅支持通过扫描且有权外发的材料',
-                tap: caseId == null
-                    ? null
-                    : () => Navigator.pop(ctx, _AttachmentSource.caseDocument),
-              ),
-            muted(ctx, '本地照片和文件先保存在草稿中，不会自动上传或存入案件。'),
-          ],
-        ),
-      ),
-    );
-    if (!c.mounted || source == null || key != conversations.key || busy) {
-      return;
-    }
     updateMobile(() => preparing = true);
     try {
       if (source == _AttachmentSource.caseDocument) {

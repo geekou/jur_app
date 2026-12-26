@@ -6,14 +6,14 @@ class ConversationHistory extends StatefulWidget {
     this.agent,
     this.current,
     this.onDelete, {
-    this.mobileSheet = false,
+    this.compact = false,
     super.key,
   });
   final JurionaApi api;
   final bool agent;
   final String? current;
   final ValueChanged<String> onDelete;
-  final bool mobileSheet;
+  final bool compact;
   @override
   State<ConversationHistory> createState() => _HistoryState();
 }
@@ -23,6 +23,8 @@ class _HistoryState extends State<ConversationHistory> {
   bool loading = false, more = true, editing = false;
   String? error;
   int offset = 0;
+  bool selecting = false;
+  final selected = <String>{};
   String get path => widget.agent ? '/ai/sessions' : '/ai/chats';
   @override
   void initState() {
@@ -85,16 +87,96 @@ class _HistoryState extends State<ConversationHistory> {
     }
     setState(() => editing = true);
     try {
-      await widget.api.request('DELETE', '$path/$id');
-      widget.onDelete(id);
+      await deleteRow(id);
+    } finally {
+      if (mounted) setState(() => editing = false);
+    }
+  }
+
+  Future<void> deleteRow(String id) async {
+    await widget.api.request('DELETE', '$path/$id');
+    widget.onDelete(id);
+    if (mounted) {
+      rows.removeWhere((x) => x['id'] == id);
+      selected.remove(id);
+      if (offset > 0) offset--;
+    }
+  }
+
+  Future<void> removeSelected() async {
+    if (editing || loading || selected.isEmpty) return;
+    final ids = selected.toList();
+    if (!await confirm(
+          context,
+          '删除 ${ids.length} 条会话？',
+          '选中的会话及问答将永久删除。',
+          action: '删除',
+          danger: true,
+        ) ||
+        !mounted) {
+      return;
+    }
+    setState(() => editing = true);
+    String? failure;
+    try {
+      for (final id in ids) {
+        if (!mounted) return;
+        try {
+          await deleteRow(id);
+        } catch (e) {
+          failure ??= explain(e);
+        }
+      }
+    } finally {
       if (mounted) {
-        rows.removeWhere((x) => x['id'] == id);
-        if (offset > 0) offset--;
+        setState(() {
+          editing = false;
+          if (selected.isEmpty) selecting = false;
+        });
+      }
+    }
+    if (failure != null && mounted) {
+      await notify(
+        context,
+        '已删除 ${ids.length - selected.length} 条，${selected.length} 条未删除。\n$failure',
+      );
+    }
+  }
+
+  Future<void> setPinned(Json row) async {
+    if (editing || loading) return;
+    setState(() => editing = true);
+    try {
+      final result = await widget.api.request(
+        'PATCH',
+        '$path/${row['id']}',
+        data: {'pinned': row['pinnedAt'] == null},
+      );
+      if (mounted && result is Map) {
+        row['pinnedAt'] = result['pinnedAt'];
+        // Changing sort order invalidates an offset into the old ordering.
+        if (more) offset = 0;
       }
     } finally {
       if (mounted) setState(() => editing = false);
     }
   }
+
+  List<Json> get orderedRows => [...rows]
+    ..sort((a, b) {
+      final aPin = DateTime.tryParse('${a['pinnedAt']}');
+      final bPin = DateTime.tryParse('${b['pinnedAt']}');
+      if (aPin == null && bPin != null) return 1;
+      if (aPin != null && bPin == null) return -1;
+      if (aPin != null && bPin != null) {
+        final order = bPin.compareTo(aPin);
+        if (order != 0) return order;
+      }
+      final order = '${b['updatedAt'] ?? ''}'.compareTo(
+        '${a['updatedAt'] ?? ''}',
+      );
+      return order != 0 ? order : '${b['id']}'.compareTo('${a['id']}');
+    });
 
   void manage(Json row) {
     final c = context;
@@ -142,6 +224,19 @@ class _HistoryState extends State<ConversationHistory> {
       onPressed: () => guard(context, () => renameMobile(row)),
     ),
     PopupMenuItem(
+      label: row['pinnedAt'] == null ? '置顶' : '取消置顶',
+      glyph: _historyPin,
+      onPressed: () => guard(context, () => setPinned(row)),
+    ),
+    PopupMenuItem(
+      label: '多选',
+      glyph: Glyphs.check,
+      onPressed: () => setState(() {
+        selecting = true;
+        selected.add(row['id'] as String);
+      }),
+    ),
+    PopupMenuItem(
       label: '删除',
       glyph: _trashGlyph,
       danger: true,
@@ -169,69 +264,155 @@ class _HistoryState extends State<ConversationHistory> {
     }
   }
 
-  Widget mobileHistory(BuildContext c) => SizedBox(
-    height: math.min(MediaQuery.sizeOf(c).height * .75, 580),
-    child: Column(
-      children: [
-        bar(
-          c,
-          widget.agent ? 'Agent 会话' : '历史对话',
-          actions: [
-            icon(
-              Glyphs.close,
-              '关闭历史会话',
-              editing ? null : () => Navigator.pop(c),
+  Widget mobileHistory(BuildContext c) {
+    final ordered = orderedRows;
+    return PopScope(
+      canPop: !editing,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 4, 8, 2),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    selecting
+                        ? '已选 ${selected.length} 条'
+                        : widget.agent
+                        ? 'Agent 会话'
+                        : '历史对话',
+                    style: AppTextStyle.headline.of(c),
+                  ),
+                ),
+                if (selecting)
+                  TextButton(
+                    onPressed: editing
+                        ? null
+                        : () => setState(() {
+                            selecting = false;
+                            selected.clear();
+                          }),
+                    child: const Text('取消'),
+                  )
+                else
+                  icon(
+                    Glyphs.close,
+                    '关闭历史会话',
+                    editing ? null : () => Navigator.pop(c),
+                  ),
+              ],
             ),
-          ],
-        ),
-        Expanded(
-          child: page([
-            tile(
-              c,
-              '新建会话',
-              glyph: plusIcon,
-              tap: editing ? null : () => Navigator.pop(c, <String, dynamic>{}),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+              children: [
+                if (!selecting)
+                  TextButton(
+                    onPressed: editing
+                        ? null
+                        : () => Navigator.pop(c, <String, dynamic>{}),
+                    child: const Text('新建会话'),
+                  ),
+                if (rows.isEmpty && !loading && error == null)
+                  Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: muted(c, '还没有历史会话'),
+                  ),
+                for (final row in ordered) compactRow(c, row),
+                if (error != null) muted(c, error!),
+                if (loading)
+                  const Center(child: ActivityIndicator())
+                else if (more && !editing)
+                  TextButton(
+                    onPressed: load,
+                    child: Text(error == null ? '加载更多' : '重试'),
+                  ),
+              ],
             ),
-            if (rows.isEmpty && !loading && error == null) muted(c, '还没有历史会话'),
-            for (final row in rows)
-              ContextMenuRegion(
-                key: ValueKey(row['id']),
-                menuItems: editing || loading ? null : sessionActions(row),
-                child: tile(
-                  c,
-                  titleOf(row),
-                  sub: detailsOf(row),
-                  glyph: aiIcon,
-                  selected: widget.current == row['id'],
-                  tap: editing ? null : () => Navigator.pop(c, row),
-                  end: PopupAnchor(
-                    targetBuilder: (open) => icon(
-                      Glyphs.more,
-                      '管理 ${titleOf(row)}',
-                      editing || loading ? null : open,
+          ),
+          if (selecting)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+              child: OutlinedButton(
+                onPressed: editing || selected.isEmpty ? null : removeSelected,
+                child: Text(editing ? '正在删除…' : '删除所选'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget compactRow(BuildContext c, Json row) {
+    final id = row['id'] as String;
+    final checked = selected.contains(id);
+    final active = selecting ? checked : widget.current == id;
+    final title = titleOf(row);
+    void check() => setState(() {
+      if (!selected.add(id)) selected.remove(id);
+    });
+    return ContextMenuRegion(
+      key: ValueKey(id),
+      menuItems: selecting || editing || loading ? null : sessionActions(row),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 3),
+        child: PressRegion(
+          shape: AppShape.md,
+          fill: active ? c.colorScheme.primaryContainer : null,
+          onTap: editing
+              ? null
+              : selecting
+              ? check
+              : () => Navigator.pop(c, row),
+          child: ListRow(
+            minHeight: 44,
+            minVerticalPadding: 3,
+            horizontalTitleGap: 3,
+            padding: const EdgeInsets.only(left: 8, right: 2),
+            leading: selecting
+                ? Checkbox(
+                    value: checked,
+                    onChanged: editing ? null : (_) => check(),
+                    isCircle: true,
+                  )
+                : GlyphIcon(
+                    row['pinnedAt'] != null ? _historyPin : _chatGlyph,
+                    size: 15,
+                  ),
+            title: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyle.footnote.of(c, emphasized: active),
+            ),
+            subtitle: Text(
+              detailsOf(row),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyle.caption2.of(c),
+            ),
+            trailing: selecting
+                ? null
+                : PopupAnchor(
+                    targetBuilder: (open) => IconButton(
+                      tooltip: '管理 $title',
+                      iconSize: 17,
+                      icon: const GlyphIcon(Glyphs.more),
+                      onPressed: editing || loading ? null : open,
                     ),
                     popupBuilder: (_) => PopupMenu(items: sessionActions(row)),
                   ),
-                ),
-              ),
-            if (error != null) muted(c, error!),
-            if (loading)
-              const Center(child: ActivityIndicator())
-            else if (more && !editing)
-              TextButton(
-                onPressed: load,
-                child: Text(error == null ? '加载更多' : '重试'),
-              ),
-          ]),
+          ),
         ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = context;
-    if (widget.mobileSheet) return mobileHistory(c);
+    if (widget.compact) return mobileHistory(c);
     return menuBody(c, widget.agent ? 'Agent 会话' : '历史对话', [
       tile(
         c,
@@ -261,6 +442,13 @@ class _HistoryState extends State<ConversationHistory> {
     ]);
   }
 }
+
+const _historyPin = Glyph([
+  GlyphPath(
+    'M14 3L21 10L18 11L15 14L14 18L6 10L10 9L13 6Z M10 14L4 20',
+    role: GlyphRole.line,
+  ),
+]);
 
 class _RenameConversationDialog extends StatefulWidget {
   const _RenameConversationDialog(this.title, this.save);

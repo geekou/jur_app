@@ -7,17 +7,22 @@ import 'package:prism_ui/prism_ui.dart';
 import 'app_test.dart' show Stub;
 
 class _HistoryApi extends Stub {
-  _HistoryApi({this.agent = false});
+  _HistoryApi({this.agent = false, this.multiple = false});
   final bool agent;
+  final bool multiple;
   String get sessionPath => agent ? '/ai/sessions' : '/ai/chats';
   String? title = '合同咨询';
   final changes = <String>[];
+  String? pinnedAt;
+  bool second = true;
 
   @override
   Future<List<Json>> items(String path, [Json? query]) async {
     if (path == sessionPath) {
       return [
-        if (title != null) {'id': 'c1', 'title': title},
+        if (title != null) {'id': 'c1', 'title': title, 'pinnedAt': pinnedAt},
+        if (multiple && second)
+          {'id': 'c2', 'title': '最近会话', 'updatedAt': '2027-01-10T08:00:00Z'},
       ];
     }
     return super.items(path, query);
@@ -51,8 +56,17 @@ class _HistoryApi extends Stub {
     Json? headers,
     ProgressCallback? onSendProgress,
   }) async {
+    if (multiple && path == '$sessionPath/c2') {
+      expect(method, 'DELETE');
+      second = false;
+      return null;
+    }
     expect(path, '$sessionPath/c1');
     changes.add(method);
+    if (data is Map && data.containsKey('pinned')) {
+      pinnedAt = data['pinned'] == true ? '2027-01-11T08:00:00Z' : null;
+      return {'pinnedAt': pinnedAt};
+    }
     title = method == 'DELETE' ? null : (data as Json)['title'];
     return <String, dynamic>{};
   }
@@ -84,6 +98,46 @@ Finder item(String name) =>
     find.descendant(of: find.byType(PopupMenu), matching: find.text(name));
 
 void main() {
+  testWidgets('历史左侧抽屉可置顶，并多选删除会话', (t) async {
+    final api = _HistoryApi(multiple: true);
+    await start(t, api: api);
+    t.widget<NavigationDock>(find.byType(NavigationDock)).onSelected(2);
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('历史会话'));
+    await t.pumpAndSettle();
+    final history = find.byType(ConversationHistory);
+    expect(t.getTopLeft(history).dx, 0);
+    expect(find.byType(SheetDragHandle), findsNothing);
+    expect(
+      t.getCenter(find.text('最近会话')).dy,
+      lessThan(t.getCenter(find.text('合同咨询')).dy),
+    );
+    await t.tap(find.byTooltip('管理 合同咨询'));
+    await t.pumpAndSettle();
+    await t.tap(item('置顶'));
+    await t.pumpAndSettle();
+    expect(api.pinnedAt, isNotNull);
+    expect(
+      t.getCenter(find.text('合同咨询')).dy,
+      lessThan(t.getCenter(find.text('最近会话')).dy),
+    );
+    await t.tap(find.byTooltip('管理 合同咨询'));
+    await t.pumpAndSettle();
+    expect(item('取消置顶'), findsOneWidget);
+    await t.tap(item('多选'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('最近会话'));
+    await t.pumpAndSettle();
+    expect(find.text('已选 2 条'), findsOneWidget);
+    await t.tap(find.text('删除所选'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('删除').last);
+    await t.pumpAndSettle();
+    expect(api.title, isNull);
+    expect(api.second, isFalse);
+    expect(find.text('还没有历史会话'), findsOneWidget);
+  });
+
   testWidgets('手机案件与法规弹窗保留选择，点外部关闭', (t) async {
     await start(t);
     t.widget<NavigationDock>(find.byType(NavigationDock)).onSelected(1);
@@ -126,9 +180,7 @@ void main() {
       t.widget<NavigationDock>(find.byType(NavigationDock)).onSelected(2);
       await t.pumpAndSettle();
       if (agent) {
-        t
-            .widget<SegmentedControl<bool>>(find.byType(SegmentedControl<bool>))
-            .onChanged(true);
+        await t.tap(find.bySemanticsLabel('切换到Agent'));
         await t.pumpAndSettle();
       }
       await t.enterText(find.byType(EditableText).last, '保留的草稿');

@@ -12,7 +12,7 @@ import 'app_test.dart' show Stub;
 
 class _MobileApi extends Stub {
   String? thinking;
-  String? requestedQuery;
+  bool? requestedSearch;
   List<String> requestedFiles = [];
   int chatRequests = 0, uploads = 0;
   Json? run;
@@ -83,17 +83,18 @@ class _MobileApi extends Stub {
     String text,
     CancelToken cancel, {
     String? thinking,
-    String? searchQuery,
+    bool webSearch = false,
     List<String> attachmentIds = const [],
     void Function(String, Json)? onEvent,
   }) {
     this.thinking = thinking;
     chatRequests++;
-    requestedQuery = searchQuery;
+    requestedSearch = webSearch;
     requestedFiles = attachmentIds;
     if (!chatStarted.isCompleted) chatStarted.complete();
-    if (searchQuery != null) {
+    if (webSearch) {
       onEvent?.call('search.completed', {
+        'answer': '请阅读相关规定 [1]',
         'sources': [
           {
             'number': 1,
@@ -103,7 +104,7 @@ class _MobileApi extends Stub {
           },
         ],
       });
-      return Stream.value('请阅读相关规定 [1]');
+      return Stream.value('请阅读相关规定');
     }
     return chunks.stream;
   }
@@ -174,13 +175,68 @@ Future<_MobileApi> _start(WidgetTester t) async {
 }
 
 void main() {
+  testWidgets('移动 AI 输入卡片有景深，顶栏与其他页面共用操作组', (t) async {
+    await _start(t);
+    final actions = find.byType(TonalButtonGroup);
+    final more = find.descendant(of: actions, matching: find.byTooltip('更多'));
+    for (final label in ['新建', '搜索', '更多']) {
+      expect(
+        find.descendant(of: actions, matching: find.byTooltip(label)),
+        findsOneWidget,
+      );
+    }
+    final field = find.byWidgetPredicate(
+      (w) => w is TextField && w.decoration?.hintText == '发消息…',
+    );
+    final composer = find
+        .ancestor(
+          of: field,
+          matching: find.byWidgetPredicate(
+            (w) => w is Surface && w.elevation > 0,
+          ),
+        )
+        .first;
+    expect(t.widget<Surface>(composer).elevation, greaterThan(0));
+    final add = find.byTooltip('添加附件');
+    expect(t.getCenter(add).dx, greaterThan(t.getCenter(find.text('智能搜索')).dx));
+    expect(t.getCenter(add).dx, lessThan(t.getCenter(find.byTooltip('发送')).dx));
+
+    await t.tap(more);
+    await t.pumpAndSettle();
+    expect(find.text('刷新'), findsOneWidget);
+    expect(find.text('写入提案'), findsOneWidget);
+    final light = t.widget<Surface>(composer).color;
+    await t.tap(find.text('切换到深色'));
+    await t.pumpAndSettle();
+    expect(t.widget<Surface>(composer).color, isNot(light));
+    expect(find.byTooltip('新建会话'), findsOneWidget);
+    await t.tap(find.byTooltip('新建'));
+    await t.pumpAndSettle();
+    expect(find.text('新建会话'), findsNothing);
+    expect(find.text('新建案件'), findsOneWidget);
+  });
+
   testWidgets('移动普通对话发送深度思考参数，短消息限宽，回答逐步更新', (t) async {
     final api = await _start(t);
     expect(find.text('智能搜索'), findsOneWidget);
     expect(find.text('深度思考'), findsOneWidget);
     await t.tap(find.text('深度思考'));
+    final attachment = find.ancestor(
+      of: find.byTooltip('添加附件'),
+      matching: find.byType(PopupAnchor),
+    );
+    final more = find.ancestor(
+      of: find.byTooltip('更多'),
+      matching: find.byType(PopupAnchor),
+    );
+    expect(
+      t.widget<PopupAnchor>(attachment).placement,
+      t.widget<PopupAnchor>(more).placement,
+    );
     await t.tap(find.byTooltip('添加附件'));
     await t.pumpAndSettle();
+    expect(find.byType(PopupMenu), findsOneWidget);
+    expect(find.byType(SheetDragHandle), findsNothing);
     expect(find.text('拍照'), findsOneWidget);
     expect(find.text('从相册选择'), findsOneWidget);
     expect(find.text('选择文件'), findsOneWidget);
@@ -229,11 +285,13 @@ void main() {
 
   testWidgets('移动 Agent 有独立的强度选项，流式过程默认折叠', (t) async {
     final api = await _start(t);
-    t
-        .widget<SegmentedControl<bool>>(find.byType(SegmentedControl<bool>))
-        .onChanged(true);
+    expect(find.text('对话'), findsOneWidget);
+    expect(find.text('Agent'), findsNothing);
+    await t.tap(find.bySemanticsLabel('切换到Agent'));
     await t.pumpAndSettle();
     expect(find.text('模型'), findsOneWidget);
+    expect(find.text('Agent'), findsOneWidget);
+    expect(find.text('对话'), findsNothing);
     expect(find.text('智能搜索'), findsNothing);
     expect(find.text('深度思考'), findsNothing);
     await t.tap(find.text('模型'));
@@ -261,23 +319,17 @@ void main() {
     expect(find.textContaining('内部工具结果'), findsNothing);
   });
 
-  testWidgets('智能搜索请求采用确认的独立检索词并展示来源', (t) async {
+  testWidgets('智能搜索随消息启用模型联网并展示来源', (t) async {
     final api = await _start(t);
     await t.tap(find.text('智能搜索'));
     await t.enterText(find.byType(EditableText).last, '私人案情正文');
     await t.pump();
     await t.tap(find.byTooltip('发送'));
     await t.pumpAndSettle();
-    expect(api.chatRequests, 0);
-    final field = find.descendant(
-      of: find.byType(Editor),
-      matching: find.byType(EditableText),
-    );
-    expect(t.widget<EditableText>(field).controller.text, isEmpty);
-    await t.enterText(field, '公开合同规则');
-    await t.tap(find.text('确认检索'));
-    await t.pumpAndSettle();
-    expect(api.requestedQuery, '公开合同规则');
+    expect(api.chatRequests, 1);
+    expect(api.requestedSearch, isTrue);
+    expect(find.byType(Editor), findsNothing);
+    expect(find.text('请阅读相关规定 [1]', findRichText: true), findsOneWidget);
     expect(find.text('[1] 公开法规网站'), findsOneWidget);
     await t.tap(find.text('[1] 公开法规网站'));
     await t.pumpAndSettle();
@@ -336,9 +388,7 @@ void main() {
 
   testWidgets('Agent 关联已有材料，确认前不外发，确认后提交获准的文档 ID', (t) async {
     final api = await _start(t);
-    t
-        .widget<SegmentedControl<bool>>(find.byType(SegmentedControl<bool>))
-        .onChanged(true);
+    await t.tap(find.bySemanticsLabel('切换到Agent'));
     await t.pumpAndSettle();
     await t.tap(find.text('关联案件'));
     await t.pumpAndSettle();

@@ -1,8 +1,9 @@
 part of '../application.dart';
 
 class AiPage extends StatefulWidget {
-  const AiPage(this.api, {super.key});
+  const AiPage(this.api, {super.key, required this.mobileActions});
   final JurionaApi api;
+  final WidgetBuilder mobileActions;
   @override
   State<AiPage> createState() => _AiState();
 }
@@ -111,7 +112,7 @@ class _AiState extends State<AiPage> {
   }
 
   void newConversation() {
-    if (busy) return;
+    if (busy || preparing) return;
     setState(() {
       conversations.select(input.text, null);
       restoreDraft();
@@ -119,7 +120,7 @@ class _AiState extends State<AiPage> {
     FocusScope.of(context).unfocus();
   }
 
-  ConversationHistory historyList(bool mode, {bool mobileSheet = false}) =>
+  ConversationHistory historyList(bool mode) =>
       ConversationHistory(api, mode, conversations.id, (id) {
         if (!mounted) return;
         final current = conversations.id == id && mode == agent;
@@ -128,19 +129,14 @@ class _AiState extends State<AiPage> {
           mobileDrafts.remove((agent: mode, id: id));
           if (current) restoreDraft();
         });
-      }, mobileSheet: mobileSheet);
+      }, compact: mobile);
 
   void history() {
     if (busy) return;
     FocusScope.of(context).unfocus();
     guard(context, () async {
       final mode = agent;
-      final row = mobile
-          ? await showSheet<Json>(
-              context: context,
-              builder: (_) => historyList(mode, mobileSheet: true),
-            )
-          : await drawer<Json>(context, historyList(mode));
+      final row = await drawer<Json>(context, historyList(mode));
       if (row != null) await selectHistory(mode, row);
     });
   }
@@ -213,14 +209,10 @@ class _AiState extends State<AiPage> {
       return;
     }
     final draft = mobile ? mobileDraft : null;
-    String? searchQuery;
+    final webSearch = !agent && draft?.search == true;
     if (draft != null) {
       setState(() => preparing = true);
       try {
-        if (!agent && draft.search) {
-          searchQuery = await reviewSearchQuery();
-          if (!mounted || searchQuery == null) return;
-        }
         if (draft.files.isNotEmpty || draft.caseFiles.isNotEmpty) {
           final names = [
             ...draft.files.map((file) => file.name),
@@ -315,7 +307,7 @@ class _AiState extends State<AiPage> {
             text,
             token,
             thinking: draft == null ? null : draft.thinking ?? 'none',
-            searchQuery: searchQuery,
+            webSearch: webSearch,
             attachmentIds: attachmentIds,
             onEvent: mobile ? mobileEvent : null,
           )) {
@@ -325,6 +317,15 @@ class _AiState extends State<AiPage> {
             bottom();
           }
           if (answer.isEmpty) throw const Failure('服务未返回正文');
+          if (activity?.citedAnswer case final cited?) {
+            final limit = answer.toString().endsWith('（已达到回复长度上限）');
+            setState(
+              () => thread.last = (
+                text,
+                '$cited${limit ? '\n\n（已达到回复长度上限）' : ''}',
+              ),
+            );
+          }
         } catch (e) {
           if (!mounted ||
               token.isCancelled ||
