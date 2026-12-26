@@ -65,9 +65,17 @@ jobs:
       - if: matrix.target == 'android'
         shell: bash
         run: |
-          if ! flutter build apk --release --no-pub --verbose >android-build.log 2>&1; then
-            tail -n 160 android-build.log
-            tail -n 160 android-build.log >> "$GITHUB_STEP_SUMMARY"
+          if ! flutter build apk --release --no-pub >android-build.log 2>&1; then
+            tail -n 120 android-build.log
+            error=$(sed -n '/^\* What went wrong:/,/^\* Try:/p' android-build.log)
+            if [ -z "$error" ]; then
+              error=$(tail -n 30 android-build.log)
+            fi
+            error=${error:0:3500}
+            error=${error//'%'/'%25'}
+            error=${error//$'\r'/'%0D'}
+            error=${error//$'\n'/'%0A'}
+            printf '::error title=Android packaging failed::%s\n' "$error"
             exit 1
           fi
       - if: matrix.target == 'windows'
