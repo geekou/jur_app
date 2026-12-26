@@ -54,7 +54,8 @@ class Conversations {
       } else {
         _cases[next] = linked;
       }
-    } else if (history != null) {
+    }
+    if (history != null) {
       _turns[key] = history;
     }
   }
@@ -78,24 +79,30 @@ class Conversations {
 Future<List<Turn>> readChat(
   JurionaApi api,
   String id,
-  bool Function() active,
-) async {
+  bool Function() active, {
+  bool agent = false,
+  void Function(int, Json)? onTurn,
+}) async {
   final result = <Turn>[];
   var after = 0;
   while (active()) {
-    final data = await api.get('/ai/chats/$id/messages', {
-      'after': after,
-      'limit': 50,
-    });
+    final data = await api.get(
+      '/ai/${agent ? 'sessions' : 'chats'}/$id/messages',
+      {if (agent) 'offset': after else 'after': after, 'limit': 50},
+    );
     final rows = data['items'] as List;
-    for (final t in rows) {
+    for (final t in rows.cast<Json>()) {
+      onTurn?.call(result.length, t);
       result.add((t['question'] as String, t['answer'] as String));
     }
     if (data['hasMore'] != true) return result;
-    if (rows.isEmpty || (rows.last['turn'] as int) <= after) {
+    final next = agent
+        ? after + rows.length
+        : (rows.lastOrNull?['turn'] as int? ?? after);
+    if (next <= after) {
       throw const Failure('历史记录分页异常，请刷新后重试');
     }
-    after = rows.last['turn'];
+    after = next;
   }
   throw const Failure('会话已关闭');
 }

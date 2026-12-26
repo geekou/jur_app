@@ -65,19 +65,21 @@ class _AiState extends State<AiPage> {
   }
 
   Future<void> refresh() async {
-    if (busy || agent || conversations.id == null) return;
+    if (busy || preparing || conversations.id == null) return;
     final id = conversations.id!;
+    final key = conversations.key;
     setState(() {
       busy = true;
       error = null;
     });
     try {
-      final history = await readChat(api, id, () => mounted);
-      if (mounted && conversations.id == id && !agent) {
+      final (history, details) = await loadTurns(key, id);
+      if (mounted && conversations.key == key) {
         setState(() {
           conversations.thread
             ..clear()
             ..addAll(history);
+          if (mobile) mobileDraft.details.addAll(details);
         });
         bottom();
       }
@@ -86,6 +88,26 @@ class _AiState extends State<AiPage> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  Future<(List<Turn>, Map<int, _MobileAiActivity>)> loadTurns(
+    ThreadKey key,
+    String id,
+  ) async {
+    final details = <int, _MobileAiActivity>{};
+    final history = await readChat(
+      api,
+      id,
+      () => mounted,
+      agent: key.agent,
+      onTurn: (index, row) {
+        final info = _MobileAiActivity()..loadHistory(row);
+        if (info.sources != null || info.attachments.isNotEmpty) {
+          details[index] = info;
+        }
+      },
+    );
+    return (history, details);
   }
 
   void newConversation() {
@@ -139,10 +161,12 @@ class _AiState extends State<AiPage> {
       if (mode && linked != null) {
         caseNames[linked] = (await api.get('/cases/$linked'))['title'];
       }
-      final turns = mode ? null : await readChat(api, id, () => mounted);
+      final key = (agent: mode, id: id);
+      final (turns, details) = await loadTurns(key, id);
       if (mounted) {
         setState(() {
           conversations.select(input.text, id, linked: linked, history: turns);
+          if (mobile) mobileDraft.details.addAll(details);
           restoreDraft();
         });
       }
@@ -150,6 +174,7 @@ class _AiState extends State<AiPage> {
       if (mounted && [403, 404].contains(e.response?.statusCode)) {
         final selected = conversations.id == id;
         conversations.forget(mode, id);
+        mobileDrafts.remove((agent: mode, id: id));
         if (selected) restoreDraft();
       }
       rethrow;
@@ -188,27 +213,32 @@ class _AiState extends State<AiPage> {
       return;
     }
     final draft = mobile ? mobileDraft : null;
+    String? searchQuery;
     if (draft != null) {
-      if (draft.files.isNotEmpty) {
-        await notify(context, '当前聊天服务未提供临时附件接口。请移除本地附件后发送；Agent 可选择已关联的案件材料。');
-        return;
-      }
-      if (draft.caseFiles.isNotEmpty) {
-        setState(() => preparing = true);
-        try {
+      setState(() => preparing = true);
+      try {
+        if (!agent && draft.search) {
+          searchQuery = await reviewSearchQuery();
+          if (!mounted || searchQuery == null) return;
+        }
+        if (draft.files.isNotEmpty || draft.caseFiles.isNotEmpty) {
+          final names = [
+            ...draft.files.map((file) => file.name),
+            ...draft.caseFiles.values.map((file) => file.name),
+          ];
           if (!await confirm(
             context,
-            '授权使用案件材料？',
-            '${draft.caseFiles.values.map((file) => file.name).join('、')}\n材料将通过后端发送给 DeepSeek。',
+            draft.files.isEmpty ? '授权使用案件材料？' : '授权外发附件？',
+            '${names.join('、')}\n材料将通过后端发送给 DeepSeek。临时附件不会归档到案件。',
             action: '授权并发送',
           )) {
             return;
           }
-        } finally {
-          if (mounted) setState(() => preparing = false);
         }
-        if (!mounted) return;
+      } finally {
+        if (mounted) setState(() => preparing = false);
       }
+      if (!mounted) return;
     }
     final token = CancelToken();
     cancel = token;
@@ -221,6 +251,16 @@ class _AiState extends State<AiPage> {
     List<(String, String)>? turns;
     bool added = false;
     try {
+      var attachmentIds = const <String>[];
+      if (draft != null && draft.files.isNotEmpty) {
+        setState(() => attachmentProgress = 0);
+        try {
+          attachmentIds = await uploadTemporaryFiles(draft, token);
+        } on DioException catch (e) {
+          throw Failure(explain(e));
+        }
+        if (!mounted) return;
+      }
       if (draft != null && draft.caseFiles.isNotEmpty) {
         setState(() => attachmentProgress = 0);
         try {
@@ -257,8 +297,12 @@ class _AiState extends State<AiPage> {
       setState(() {
         thread.add((text, ''));
         activeTurn = thread.length - 1;
-        activity?.attachments =
-            draft?.caseFiles.values.map((file) => file.name).toList() ?? [];
+        if (draft != null) {
+          activity?.attachments = [
+            ...draft.files.map((file) => file.name),
+            ...draft.caseFiles.values.map((file) => file.name),
+          ];
+        }
         added = true;
         input.clear();
       });
@@ -271,6 +315,8 @@ class _AiState extends State<AiPage> {
             text,
             token,
             thinking: draft == null ? null : draft.thinking ?? 'none',
+            searchQuery: searchQuery,
+            attachmentIds: attachmentIds,
             onEvent: mobile ? mobileEvent : null,
           )) {
             if (!mounted) return;
@@ -285,7 +331,7 @@ class _AiState extends State<AiPage> {
               e is DioException && e.response != null) {
             rethrow;
           }
-          final history = await readChat(api, id, () => mounted);
+          final (history, details) = await loadTurns(conversations.key, id);
           if (!mounted) return;
           final saved =
               history.length >= thread.length &&
@@ -295,11 +341,14 @@ class _AiState extends State<AiPage> {
             ..addAll(history);
           added = false;
           if (!saved) rethrow;
+          draft?.details.addAll(details);
         }
       } else {
         final job = await api.post('$path/$id/runs', {
           'message': text,
           'thinking': ?draft?.thinking,
+          'model': ?draft?.model,
+          if (attachmentIds.isNotEmpty) 'attachmentIds': attachmentIds,
           'externalScope': draft?.caseFiles.isNotEmpty == true
               ? 'approved_documents'
               : 'none',
@@ -328,6 +377,10 @@ class _AiState extends State<AiPage> {
               last = eventId;
               if (mobile) mobileEvent(name, data);
               if (name == 'run.failed') {
+                if (data['code'] == 'AI_ATTACHMENT_UNAVAILABLE') {
+                  draft?.uploaded.clear();
+                  throw const Failure('临时附件不可用或已过期，请重新发送以重新上传');
+                }
                 throw const Failure('Agent 任务失败');
               }
               if (name == 'run.completed') {
@@ -358,6 +411,10 @@ class _AiState extends State<AiPage> {
           if (done) break;
           final state = await api.get('/ai/runs/$run');
           if (state['status'] == 'failed') {
+            if (state['errorCode'] == 'AI_ATTACHMENT_UNAVAILABLE') {
+              draft?.uploaded.clear();
+              throw const Failure('临时附件不可用或已过期，请重新发送以重新上传');
+            }
             throw Failure('任务结束：${state['errorCode'] ?? '执行失败'}');
           }
         }
@@ -367,13 +424,23 @@ class _AiState extends State<AiPage> {
         thread.last = (text, answer);
       }
       if (draft != null && activity != null) {
-        if (activity!.hasDetails || activity!.attachments.isNotEmpty) {
-          draft.details[activeTurn!] = activity!;
+        if (activity!.hasDetails ||
+            activity!.attachments.isNotEmpty ||
+            activity!.sources != null) {
+          final index = activeTurn!;
+          activity!.sources ??= draft.details[index]?.sources;
+          draft.details[index] = activity!;
         }
         draft.caseFiles.clear();
+        draft.files.clear();
+        draft.uploaded.clear();
       }
       bottom();
     } catch (e) {
+      final body = e is DioException ? e.response?.data : null;
+      if (body is Map && body['code'] == 'AI_ATTACHMENT_UNAVAILABLE') {
+        draft?.uploaded.clear();
+      }
       if (added) {
         turns!.removeLast();
       }
@@ -481,7 +548,7 @@ class _AiState extends State<AiPage> {
                           muted(
                             c,
                             agent
-                                ? '默认关闭文档外发与公开搜索。历史会话仅显示本次打开后的内容。'
+                                ? '默认关闭文档外发与公开搜索。可以从历史会话继续已完成的问答。'
                                 : '普通对话只使用聊天文本。服务端明文保存问答，请勿输入未经授权的材料。',
                           ),
                         ],

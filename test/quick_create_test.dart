@@ -21,6 +21,7 @@ class _CreateApi extends Stub {
     ResponseType type = ResponseType.json,
     CancelToken? cancel,
     Json? headers,
+    ProgressCallback? onSendProgress,
   }) async {
     requests.add((method, path, data));
     await saved.future;

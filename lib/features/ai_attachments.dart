@@ -2,6 +2,21 @@ part of '../application.dart';
 
 enum _AttachmentSource { camera, gallery, file, caseDocument }
 
+class _TemporaryAiFile {
+  const _TemporaryAiFile(this.id, this.expiresAt);
+  final String id;
+  final DateTime expiresAt;
+
+  bool get valid => expiresAt.isAfter(DateTime.now());
+}
+
+const _maxAiFile = 8 * 1024 * 1024;
+const _maxAiTotal = 24 * 1024 * 1024;
+final _aiExtensions = RegExp(
+  r'\.(jpe?g|png|gif|webp|pdf|docx|pptx|xlsx|txt|md|csv|json|heic|heif)$',
+  caseSensitive: false,
+);
+
 class _CaseAiFile {
   const _CaseAiFile(this.name, this.purpose, this.versionId);
   final String name, purpose, versionId;
@@ -29,6 +44,93 @@ bool _isChatImage(String name) => RegExp(
 ).hasMatch(name);
 
 extension _AiAttachments on _AiState {
+  Future<List<String>> uploadTemporaryFiles(
+    _MobileAiDraft draft,
+    CancelToken token,
+  ) async {
+    final prepared = <(XFile, int, Uint8List?)>[];
+    var total = 0;
+    for (final file in draft.files) {
+      if (token.isCancelled) throw const Failure('已停止');
+      if (!_aiExtensions.hasMatch(file.name)) {
+        throw Failure('「${file.name}」的格式不支持作为 AI 附件');
+      }
+      final length = await file.length();
+      if (length <= 0 || length > _maxAiFile) {
+        throw Failure('「${file.name}」必须为非空文件，且不能超过 8 MiB');
+      }
+      final convert = RegExp(
+        r'\.hei[cf]$',
+        caseSensitive: false,
+      ).hasMatch(file.name);
+      final image = convert ? await _photoAsPng(file) : null;
+      final size = image?.length ?? length;
+      total += size;
+      if (size > _maxAiFile || total > _maxAiTotal) {
+        throw const Failure('单个附件不能超过 8 MiB，临时附件合计不能超过 24 MiB');
+      }
+      prepared.add((file, size, image));
+    }
+    final ids = <String>[];
+    for (final (index, (file, size, image)) in prepared.indexed) {
+      if (token.isCancelled) throw const Failure('已停止');
+      var uploaded = draft.uploaded[file];
+      if (uploaded == null || !uploaded.valid) {
+        final part = image == null
+            ? await MultipartFile.fromFile(file.path, filename: file.name)
+            : MultipartFile.fromBytes(
+                image,
+                filename: '${file.name.substring(0, file.name.length - 5)}.png',
+                contentType: DioMediaType('image', 'png'),
+              );
+        if (part.length != size) throw Failure('「${file.name}」已变化，请重新选择');
+        final response = await api.request(
+          'POST',
+          '/ai/attachments',
+          data: FormData.fromMap({'confirmed': 'true', 'file': part}),
+          cancel: token,
+          onSendProgress: (sent, total) {
+            if (mounted && total > 0 && !token.isCancelled) {
+              updateMobile(
+                () => attachmentProgress =
+                    (index + sent / total) / prepared.length,
+              );
+            }
+          },
+        );
+        final id = response is Map ? response['id'] : null;
+        final expires = response is Map
+            ? DateTime.tryParse('${response['expiresAt']}')
+            : null;
+        if (id is! String || id.isEmpty || expires == null) {
+          throw const Failure('后端未返回有效的临时附件编号');
+        }
+        uploaded = _TemporaryAiFile(id, expires);
+        draft.uploaded[file] = uploaded;
+      }
+      ids.add(uploaded.id);
+      if (mounted) {
+        updateMobile(() => attachmentProgress = (index + 1) / prepared.length);
+      }
+    }
+    return ids;
+  }
+
+  Future<void> removeLocalFile(_MobileAiDraft draft, XFile file) async {
+    final uploaded = draft.uploaded.remove(file);
+    updateMobile(() => draft.files.remove(file));
+    if (uploaded == null || !uploaded.valid) return;
+    await guard(context, () async {
+      try {
+        await api.request('DELETE', '/ai/attachments/${uploaded.id}');
+      } on DioException catch (e) {
+        if (e.response?.statusCode != 404) {
+          throw const Failure('附件已从草稿移除；远端引用将在有效期结束后清理。');
+        }
+      }
+    });
+  }
+
   Future<void> recoverCameraFiles() async {
     if (!Platform.isAndroid) return;
     try {
@@ -145,9 +247,17 @@ extension _AiAttachments on _AiState {
       final picker = ImagePicker();
       final files = switch (source) {
         _AttachmentSource.camera => [
-          ?(await picker.pickImage(source: ImageSource.camera)),
+          ?(await picker.pickImage(
+            source: ImageSource.camera,
+            maxWidth: 2048,
+            maxHeight: 2048,
+            imageQuality: 86,
+          )),
         ],
         _AttachmentSource.gallery => await picker.pickMultiImage(
+          maxWidth: 2048,
+          maxHeight: 2048,
+          imageQuality: 86,
           requestFullMetadata: false,
         ),
         _ => await openFiles(),
@@ -182,9 +292,7 @@ extension _AiAttachments on _AiState {
             for (final file in draft.files)
               attachmentCard(
                 file.name,
-                locked
-                    ? null
-                    : () => updateMobile(() => draft.files.remove(file)),
+                locked ? null : () => removeLocalFile(draft, file),
                 file: file,
               ),
             for (final entry in draft.caseFiles.entries)
@@ -260,6 +368,29 @@ extension _AiAttachments on _AiState {
       ),
     );
   }
+}
+
+Future<Uint8List> _photoAsPng(XFile file) async {
+  ui.Codec? codec;
+  ui.Image? image;
+  try {
+    codec = await ui.instantiateImageCodec(
+      await file.readAsBytes(),
+      targetWidth: 1800,
+      allowUpscaling: false,
+    );
+    image = (await codec.getNextFrame()).image;
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    if (bytes != null) {
+      return bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes);
+    }
+  } catch (_) {
+    throw Failure('无法转换「${file.name}」，请改用 JPEG 或 PNG');
+  } finally {
+    image?.dispose();
+    codec?.dispose();
+  }
+  throw Failure('无法转换「${file.name}」，请改用 JPEG 或 PNG');
 }
 
 class _AiCaseMaterials extends StatelessWidget {

@@ -7,12 +7,15 @@ import 'package:prism_ui/prism_ui.dart';
 import 'app_test.dart' show Stub;
 
 class _HistoryApi extends Stub {
+  _HistoryApi({this.agent = false});
+  final bool agent;
+  String get sessionPath => agent ? '/ai/sessions' : '/ai/chats';
   String? title = '合同咨询';
   final changes = <String>[];
 
   @override
   Future<List<Json>> items(String path, [Json? query]) async {
-    if (path == '/ai/chats') {
+    if (path == sessionPath) {
       return [
         if (title != null) {'id': 'c1', 'title': title},
       ];
@@ -22,7 +25,11 @@ class _HistoryApi extends Stub {
 
   @override
   Future<Json> get(String path, [Json? query]) async {
-    if (path == '/ai/chats/c1/messages') {
+    if (path == '$sessionPath/c1/messages') {
+      expect(
+        query,
+        agent ? {'offset': 0, 'limit': 50} : {'after': 0, 'limit': 50},
+      );
       return {
         'items': [
           {'question': '问题一', 'answer': '答复一'},
@@ -42,8 +49,9 @@ class _HistoryApi extends Stub {
     ResponseType type = ResponseType.json,
     CancelToken? cancel,
     Json? headers,
+    ProgressCallback? onSendProgress,
   }) async {
-    expect(path, '/ai/chats/c1');
+    expect(path, '$sessionPath/c1');
     changes.add(method);
     title = method == 'DELETE' ? null : (data as Json)['title'];
     return <String, dynamic>{};
@@ -111,51 +119,59 @@ void main() {
     expect(t.widget<Library>(find.byType(Library)).kind, 'laws');
   });
 
-  testWidgets('手机 AI 历史面板直接重命名和删除，恢复独立草稿', (t) async {
-    final api = _HistoryApi();
-    await start(t, api: api);
-    t.widget<NavigationDock>(find.byType(NavigationDock)).onSelected(2);
-    await t.pumpAndSettle();
-    await t.enterText(find.byType(EditableText).last, '保留的草稿');
-    await t.tap(find.byTooltip('历史会话'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('合同咨询'));
-    await t.pumpAndSettle();
-    expect(find.byType(PopupMenu), findsNothing);
-    expect(find.text('答复一'), findsOneWidget);
-    await t.tap(find.byTooltip('历史会话'));
-    await t.pumpAndSettle();
-    await t.tap(find.byTooltip('管理 合同咨询'));
-    await t.pumpAndSettle();
-    await t.tap(item('重命名'));
-    await t.pumpAndSettle();
-    final alert = find.byType(AlertDialog);
-    await t.enterText(
-      find.descendant(of: alert, matching: find.byType(EditableText)),
-      '新标题',
-    );
-    await t.tap(find.text('保存'));
-    await t.pumpAndSettle();
-    expect(api.changes, ['PATCH']);
-    await t.tap(find.byTooltip('管理 新标题'));
-    await t.pumpAndSettle();
-    await t.tap(item('删除'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('取消'));
-    await t.pumpAndSettle();
-    expect(api.changes, ['PATCH']);
-    await t.tap(find.byTooltip('管理 新标题'));
-    await t.pumpAndSettle();
-    await t.tap(item('删除'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('删除').last);
-    await t.pumpAndSettle();
-    expect(api.changes, ['PATCH', 'DELETE']);
-    expect(find.text('还没有历史会话'), findsOneWidget);
-    await t.tap(find.byTooltip('关闭历史会话'));
-    await t.pumpAndSettle();
-    expect(find.text('保留的草稿'), findsOneWidget);
-  });
+  for (final agent in [false, true]) {
+    testWidgets('手机 ${agent ? 'Agent' : 'AI 对话'} 历史面板重命名和删除，恢复独立草稿', (t) async {
+      final api = _HistoryApi(agent: agent);
+      await start(t, api: api);
+      t.widget<NavigationDock>(find.byType(NavigationDock)).onSelected(2);
+      await t.pumpAndSettle();
+      if (agent) {
+        t
+            .widget<SegmentedControl<bool>>(find.byType(SegmentedControl<bool>))
+            .onChanged(true);
+        await t.pumpAndSettle();
+      }
+      await t.enterText(find.byType(EditableText).last, '保留的草稿');
+      await t.tap(find.byTooltip('历史会话'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('合同咨询'));
+      await t.pumpAndSettle();
+      expect(find.byType(PopupMenu), findsNothing);
+      expect(find.text('答复一'), findsOneWidget);
+      await t.tap(find.byTooltip('历史会话'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('管理 合同咨询'));
+      await t.pumpAndSettle();
+      await t.tap(item('重命名'));
+      await t.pumpAndSettle();
+      final alert = find.byType(AlertDialog);
+      await t.enterText(
+        find.descendant(of: alert, matching: find.byType(EditableText)),
+        '新标题',
+      );
+      await t.tap(find.text('保存'));
+      await t.pumpAndSettle();
+      expect(api.changes, ['PATCH']);
+      await t.tap(find.byTooltip('管理 新标题'));
+      await t.pumpAndSettle();
+      await t.tap(item('删除'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('取消'));
+      await t.pumpAndSettle();
+      expect(api.changes, ['PATCH']);
+      await t.tap(find.byTooltip('管理 新标题'));
+      await t.pumpAndSettle();
+      await t.tap(item('删除'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('删除').last);
+      await t.pumpAndSettle();
+      expect(api.changes, ['PATCH', 'DELETE']);
+      expect(find.text('还没有历史会话'), findsOneWidget);
+      await t.tap(find.byTooltip('关闭历史会话'));
+      await t.pumpAndSettle();
+      expect(find.text('保留的草稿'), findsOneWidget);
+    });
+  }
 
   testWidgets('桌面 AI 保持会话抽屉和导航侧栏', (t) async {
     await start(t, mobile: false);

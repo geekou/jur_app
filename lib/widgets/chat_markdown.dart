@@ -1,8 +1,9 @@
 part of '../application.dart';
 
 class _ChatMarkdown extends StatefulWidget {
-  const _ChatMarkdown(this.text);
+  const _ChatMarkdown(this.text, {this.sources = const []});
   final String text;
+  final List<_AiSource> sources;
 
   @override
   State<_ChatMarkdown> createState() => _ChatMarkdownState();
@@ -39,8 +40,44 @@ class _ChatMarkdownState extends State<_ChatMarkdown> {
     md.Node node, {
     TextStyle? style,
     TapGestureRecognizer? link,
+    bool citations = true,
   }) {
     if (node is! md.Element) {
+      if (link == null && citations && widget.sources.isNotEmpty) {
+        final spans = <TextSpan>[];
+        node.textContent.splitMapJoin(
+          RegExp(r'\[(\d{1,2})\]'),
+          onMatch: (match) {
+            final number = int.parse(match[1]!);
+            final source = widget.sources
+                .where((item) => item.number == number)
+                .firstOrNull;
+            if (source == null) {
+              spans.add(TextSpan(text: match[0]));
+            } else {
+              final tap = TapGestureRecognizer()
+                ..onTap = () => _openAiSource(context, source);
+              links.add(tap);
+              spans.add(
+                TextSpan(
+                  text: match[0],
+                  style: TextStyle(
+                    color: context.colorScheme.primary,
+                    decoration: TextDecoration.underline,
+                  ),
+                  recognizer: tap,
+                ),
+              );
+            }
+            return '';
+          },
+          onNonMatch: (text) {
+            if (text.isNotEmpty) spans.add(TextSpan(text: text));
+            return '';
+          },
+        );
+        return TextSpan(style: style, children: spans);
+      }
       return TextSpan(text: node.textContent, style: style, recognizer: link);
     }
     final c = context;
@@ -88,7 +125,11 @@ class _ChatMarkdownState extends State<_ChatMarkdown> {
       style: style,
       children: [
         for (final child in node.children ?? const [])
-          inline(child, link: link),
+          inline(
+            child,
+            link: link,
+            citations: citations && node.tag != 'code' && node.tag != 'a',
+          ),
       ],
     );
   }

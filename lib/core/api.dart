@@ -66,6 +66,17 @@ String explain(Object e) {
         'DRAFT_ALREADY_SENDING' => '草稿状态已改变，请刷新后核实发送结果',
         'MAIL_SEND_FAILED' => '发送失败，请先在邮箱核实投递结果',
         'CHAT_BUSY' => '当前会话正在生成回复',
+        'AI_SESSION_BUSY' => '此 Agent 会话有排队或执行中的任务，请等待结束或先停止任务',
+        'AI_MODEL_UNAVAILABLE' => '该模型不可用，请重新选择模型',
+        'AI_ATTACHMENT_MODEL_REQUIRED' => '临时附件需要 deepseek-flash 模型',
+        'AI_ATTACHMENT_UNAVAILABLE' => '临时附件不可用或已过期，请重试上传',
+        'AI_ATTACHMENT_TOO_LARGE' => '单个附件不能超过 8 MiB',
+        'AI_ATTACHMENT_UNSUPPORTED' => '当前文件格式不受支持',
+        'AI_ATTACHMENT_UPLOAD_FAILED' => 'DeepSeek 未能处理附件，可保留草稿重试',
+        'CHAT_SEARCH_UNAVAILABLE' => '智能搜索需要连接官方 DeepSeek 服务',
+        'CHAT_SEARCH_FAILED' => 'DeepSeek 搜索失败，本次没有生成回答',
+        'PUBLIC_SEARCH_CONFIRMATION_REQUIRED' => '请确认发送到公开搜索服务的检索词',
+        'EXTERNAL_CONFIRMATION_REQUIRED' => '请先确认允许外发附件',
         'PAYMENT_EXCEEDS_BALANCE' => '付款金额超过未收余额',
         'INVALID_PASSWORD' => '请检查密码，至少需要 10 个字符',
         _ => '操作失败：${body['code'] ?? status}',
@@ -190,6 +201,7 @@ class JurionaApi {
     ResponseType type = ResponseType.json,
     CancelToken? cancel,
     Json? headers,
+    ProgressCallback? onSendProgress,
   }) async {
     final epoch = _epoch;
     for (var attempt = 0; ; attempt++) {
@@ -203,10 +215,14 @@ class JurionaApi {
           data: data is FormData ? data.clone() : data,
           queryParameters: query,
           cancelToken: cancel,
+          onSendProgress: onSendProgress,
           options: Options(
             method: method,
             responseType: type,
             followRedirects: false,
+            receiveTimeout: path == '/ai/attachments'
+                ? const Duration(minutes: 3)
+                : null,
             headers: {
               'Authorization': 'Bearer $token',
               'X-Request-ID':
@@ -245,20 +261,46 @@ class JurionaApi {
     String text,
     CancelToken cancel, {
     String? thinking,
+    String? searchQuery,
+    List<String> attachmentIds = const [],
     void Function(String, Json)? onEvent,
   }) async* {
-    final result = await request(
-      'POST',
-      '/ai/chats/$id/messages',
-      data: {'message': text, 'stream': true, 'thinking': ?thinking},
-      type: ResponseType.stream,
-      cancel: cancel,
-    ) as ResponseBody;
+    final ResponseBody result;
+    try {
+      result = await request(
+        'POST',
+        '/ai/chats/$id/messages',
+        data: {
+          'message': text,
+          'stream': true,
+          'thinking': ?thinking,
+          if (searchQuery != null) ...{
+            'searchQuery': searchQuery,
+            'publicSearchConfirmed': true,
+          },
+          if (attachmentIds.isNotEmpty) 'attachmentIds': attachmentIds,
+        },
+        type: ResponseType.stream,
+        cancel: cancel,
+      ) as ResponseBody;
+    } on DioException catch (e) {
+      final body = e.response?.data;
+      if (body is ResponseBody) {
+        try {
+          final text = await utf8.decoder.bind(body.stream).join();
+          e.response!.data = jsonDecode(text);
+        } on FormatException {
+          // Keep the HTTP error status if the proxy did not return JSON.
+        }
+      }
+      rethrow;
+    }
     final mime = result.headers['content-type']?.firstOrNull ?? '';
     if (mime.toLowerCase().contains('json')) {
       final data =
           jsonDecode(await utf8.decoder.bind(result.stream).join()) as Json;
       if (data['answer'] is! String) throw const Failure('没有收到有效回复');
+      if (data['sources'] is List) onEvent?.call('search.completed', data);
       yield data['answer'] as String;
       return;
     }

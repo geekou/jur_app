@@ -59,6 +59,7 @@ class _PlanApi extends Stub {
     ResponseType type = ResponseType.json,
     CancelToken? cancel,
     Json? headers,
+    ProgressCallback? onSendProgress,
   }) async {
     submitted = data as Json;
     if (path == '/tasks/t1' && method == 'PATCH') task.addAll(submitted!);

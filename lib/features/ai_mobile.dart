@@ -20,8 +20,10 @@ const _trashGlyph = Glyph([
 const _efforts = {'none': '关闭', 'low': '低', 'high': '高', 'max': '最高'};
 
 class _MobileAiDraft {
-  String? thinking;
+  String? thinking, model;
+  bool search = false;
   final files = <XFile>[];
+  final uploaded = <XFile, _TemporaryAiFile>{};
   final caseFiles = <String, _CaseAiFile>{};
   final details = <int, _MobileAiActivity>{};
 }
@@ -32,12 +34,30 @@ class _MobileAiActivity {
   final tools = <String, String>{};
   final returnedTools = <String>{};
   List<String> attachments = [];
+  List<_AiSource>? sources;
+
+  void loadHistory(Json row) {
+    if (row['attachments'] case final List values) {
+      attachments = values
+          .whereType<Map>()
+          .map((item) => item['filename'])
+          .whereType<String>()
+          .toList();
+    }
+    if (row['sources'] case final List values) {
+      final parsed = _AiSource.parse(values);
+      if (parsed.isNotEmpty) sources = parsed;
+    }
+  }
 
   bool get hasDetails => thinkingStart != null || tools.isNotEmpty;
   int get thinkingSeconds =>
       ((thinkingEnd ?? started.elapsedMilliseconds) - thinkingStart!) ~/ 1000;
 
   void record(String event, Json data) {
+    if (event == 'search.completed' && data['sources'] is List) {
+      sources = _AiSource.parse(data['sources']);
+    }
     if (event == 'reasoning.delta' || event == 'thinking.started') {
       thinkingStart ??= started.elapsedMilliseconds;
     } else if (event == 'message.delta' ||
@@ -80,6 +100,39 @@ class _MobileAiActivity {
       }
     }
   }
+}
+
+class _AiSource {
+  const _AiSource(this.number, this.title, this.url, this.snippet);
+  final int number;
+  final String title, url, snippet;
+
+  static List<_AiSource> parse(List items) => [
+    for (final item in items.whereType<Map>())
+      if (item['number'] is int &&
+          item['title'] is String &&
+          item['url'] is String)
+        _AiSource(
+          item['number'],
+          item['title'],
+          item['url'],
+          (item['snippet'] ?? '').toString(),
+        ),
+  ];
+}
+
+void _openAiSource(BuildContext c, _AiSource entry) {
+  showPage(
+    c,
+    '公开搜索来源',
+    page([
+      heading(c, '[${entry.number}] ${entry.title}'),
+      SelectableText(entry.snippet),
+      gap,
+      SelectableText(entry.url),
+      source(c, entry.url),
+    ]),
+  );
 }
 
 extension _MobileAi on _AiState {
@@ -140,12 +193,11 @@ extension _MobileAi on _AiState {
                         glyph: Glyphs.check,
                         onPressed: () => showPage(c, '写入提案', Proposals(api)),
                       ),
-                      if (!agent)
-                        PopupMenuItem(
-                          label: '刷新历史',
-                          glyph: refreshIcon,
-                          onPressed: locked ? null : refresh,
-                        ),
+                      PopupMenuItem(
+                        label: '刷新历史',
+                        glyph: refreshIcon,
+                        onPressed: locked ? null : refresh,
+                      ),
                     ],
                   ),
                 ),
@@ -242,7 +294,7 @@ extension _MobileAi on _AiState {
               ),
               gap,
               Text(
-                agent ? '可先关联案件。历史消息仅显示本次登录期间的内容。' : '聊天记录由服务端保存，请勿输入未经授权的材料。',
+                agent ? '可先关联案件，或从历史会话继续已完成的问答。' : '聊天记录由服务端保存，请勿输入未经授权的材料。',
                 style: AppTextStyle.footnote
                     .of(c)
                     .copyWith(color: c.colorScheme.onSurfaceVariant),
@@ -379,7 +431,27 @@ extension _MobileAi on _AiState {
               ],
             )
           else
-            _ChatMarkdown(answer),
+            _ChatMarkdown(answer, sources: details?.sources ?? const []),
+          if (details?.sources case final sources?) ...[
+            const SizedBox(height: 8),
+            if (sources.isEmpty)
+              muted(c, '本次回答没有返回网页引用')
+            else
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final result in sources)
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 260),
+                      child: Chip(
+                        label: '[${result.number}] ${result.title}',
+                        onPressed: () => _openAiSource(c, result),
+                      ),
+                    ),
+                ],
+              ),
+          ],
           if (!live && answer.isNotEmpty)
             Row(
               children: [
@@ -509,7 +581,13 @@ extension _MobileAi on _AiState {
                       children: agent
                           ? [
                               Chip(
-                                label: '模型',
+                                label: switch (draft.model) {
+                                  'deepseek-flash' => '模型：Flash',
+                                  'deepseek-v4-pro' => '模型：Pro',
+                                  final model? =>
+                                    '模型：${String.fromCharCodes(model.runes.take(10))}',
+                                  null => '模型',
+                                },
                                 onPressed: locked ? null : showModel,
                               ),
                               PopupAnchor(
@@ -556,11 +634,11 @@ extension _MobileAi on _AiState {
                               ),
                               Chip(
                                 label: '智能搜索',
+                                selected: draft.search,
                                 onPressed: locked
                                     ? null
-                                    : () => notify(
-                                        c,
-                                        '当前服务的普通对话接口暂不支持 DeepSeek 公开搜索。这次不会发送搜索请求。',
+                                    : () => updateMobile(
+                                        () => draft.search = !draft.search,
                                       ),
                               ),
                             ],
@@ -595,30 +673,39 @@ extension _MobileAi on _AiState {
 
   void showModel() => guard(context, () async {
     final c = context;
-    await showSheet<void>(
+    final draft = mobileDraft;
+    final model = await showSheet<String>(
       context: c,
       builder: (_) => Remote(
-        () => api.get('/me/ai-profile'),
-        (ctx, profile, _) => Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              heading(ctx, 'Agent 模型'),
-              tile(
-                ctx,
-                (profile['model'] ?? '账号默认').toString(),
-                sub: '当前账号配置',
-                glyph: Glyphs.check,
-                selected: true,
-              ),
-              muted(ctx, '当前接口使用账号默认模型，暂不支持在会话内切换。'),
-            ],
-          ),
+        () => api.get('/ai/models'),
+        (ctx, profile, _) => SizedBox(
+          height: math.min(440, MediaQuery.sizeOf(ctx).height * .65),
+          child: page([
+            heading(ctx, 'Agent 模型'),
+            tile(
+              ctx,
+              '账号默认',
+              sub: profile['defaultModel']?.toString(),
+              selected: draft.model == null,
+              tap: () => Navigator.pop(ctx, ''),
+            ),
+            for (final option
+                in (profile['items'] as List? ?? const []).whereType<Map>())
+              if (option['id'] case final String id)
+                tile(
+                  ctx,
+                  id,
+                  sub: option['attachments'] == true ? '支持临时附件' : null,
+                  selected: draft.model == id,
+                  tap: () => Navigator.pop(ctx, id),
+                ),
+          ]),
         ),
       ),
     );
+    if (mounted && model != null) {
+      updateMobile(() => draft.model = model.isEmpty ? null : model);
+    }
   });
 
   void expandComposer() async {
@@ -628,6 +715,24 @@ extension _MobileAi on _AiState {
       _AiTextEditor(this.input.text),
     );
     if (mounted && result != null) fillComposer(result);
+  }
+
+  Future<String?> reviewSearchQuery() async {
+    String? query;
+    final confirmed = await edit(
+      context,
+      '确认公开检索词',
+      const [Field('query', '公开检索词', required: true, lines: 3)],
+      (body) async {
+        final text = body['query'] as String;
+        if (text.runes.length > 500) throw const Failure('检索词不能超过 500 个字符');
+        query = text;
+      },
+      note: '只有这里填写的检索词会发送给 DeepSeek 公开搜索。请勿填写姓名、案号或其他涉密信息。',
+      submit: '确认检索',
+      bottomSheet: true,
+    );
+    return confirmed ? query : null;
   }
 }
 

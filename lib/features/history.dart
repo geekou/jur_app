@@ -23,6 +23,7 @@ class _HistoryState extends State<ConversationHistory> {
   bool loading = false, more = true, editing = false;
   String? error;
   int offset = 0;
+  String get path => widget.agent ? '/ai/sessions' : '/ai/chats';
   @override
   void initState() {
     super.initState();
@@ -37,7 +38,7 @@ class _HistoryState extends State<ConversationHistory> {
     });
     try {
       final page = await widget.api.items(
-        widget.agent ? '/ai/sessions' : '/ai/chats',
+        path,
         widget.agent ? null : {'offset': offset, 'limit': 30},
       );
       if (!mounted) return;
@@ -61,7 +62,7 @@ class _HistoryState extends State<ConversationHistory> {
         if ((b['title'] as String).runes.length > 120) {
           throw const Failure('对话名称不能超过 120 个字符');
         }
-        await widget.api.request('PATCH', '/ai/chats/${row['id']}', data: b);
+        await widget.api.request('PATCH', '$path/${row['id']}', data: b);
         row['title'] = b['title'];
       },
       initial: row,
@@ -84,7 +85,7 @@ class _HistoryState extends State<ConversationHistory> {
     }
     setState(() => editing = true);
     try {
-      await widget.api.request('DELETE', '/ai/chats/$id');
+      await widget.api.request('DELETE', '$path/$id');
       widget.onDelete(id);
       if (mounted) {
         rows.removeWhere((x) => x['id'] == id);
@@ -157,7 +158,7 @@ class _HistoryState extends State<ConversationHistory> {
         child: _RenameConversationDialog(titleOf(row), (title) async {
           await widget.api.request(
             'PATCH',
-            '/ai/chats/${row['id']}',
+            '$path/${row['id']}',
             data: {'title': title},
           );
         }),
@@ -191,14 +192,11 @@ class _HistoryState extends State<ConversationHistory> {
               glyph: plusIcon,
               tap: editing ? null : () => Navigator.pop(c, <String, dynamic>{}),
             ),
-            if (widget.agent) muted(c, '当前服务不支持重命名或删除 Agent 会话。'),
             if (rows.isEmpty && !loading && error == null) muted(c, '还没有历史会话'),
             for (final row in rows)
               ContextMenuRegion(
                 key: ValueKey(row['id']),
-                menuItems: widget.agent || editing || loading
-                    ? null
-                    : sessionActions(row),
+                menuItems: editing || loading ? null : sessionActions(row),
                 child: tile(
                   c,
                   titleOf(row),
@@ -206,17 +204,14 @@ class _HistoryState extends State<ConversationHistory> {
                   glyph: aiIcon,
                   selected: widget.current == row['id'],
                   tap: editing ? null : () => Navigator.pop(c, row),
-                  end: widget.agent
-                      ? null
-                      : PopupAnchor(
-                          targetBuilder: (open) => icon(
-                            Glyphs.more,
-                            '管理 ${titleOf(row)}',
-                            editing || loading ? null : open,
-                          ),
-                          popupBuilder: (_) =>
-                              PopupMenu(items: sessionActions(row)),
-                        ),
+                  end: PopupAnchor(
+                    targetBuilder: (open) => icon(
+                      Glyphs.more,
+                      '管理 ${titleOf(row)}',
+                      editing || loading ? null : open,
+                    ),
+                    popupBuilder: (_) => PopupMenu(items: sessionActions(row)),
+                  ),
                 ),
               ),
             if (error != null) muted(c, error!),
@@ -252,13 +247,11 @@ class _HistoryState extends State<ConversationHistory> {
           sub: detailsOf(row),
           selected: widget.current == row['id'],
           tap: editing ? null : () => Navigator.pop(c, row),
-          end: widget.agent
-              ? null
-              : icon(
-                  Glyphs.more,
-                  '管理对话',
-                  editing || loading ? null : () => manage(row),
-                ),
+          end: icon(
+            Glyphs.more,
+            '管理对话',
+            editing || loading ? null : () => manage(row),
+          ),
         ),
       if (error != null) muted(c, error!),
       if (loading || editing)
