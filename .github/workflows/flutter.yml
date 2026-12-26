@@ -55,7 +55,8 @@ jobs:
       - if: matrix.target == 'android'
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          # Android Lint uses Java 21 APIs when analyzing image_picker_android.
+          java-version: '21'
           distribution: temurin
       - uses: subosito/flutter-action@v2
         with:
