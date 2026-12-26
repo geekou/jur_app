@@ -1,6 +1,11 @@
 part of '../application.dart';
 
-Future<bool> caseForm(BuildContext c, JurionaApi api, [Json? x]) => edit(
+Future<bool> caseForm(
+  BuildContext c,
+  JurionaApi api, {
+  Json? x,
+  bool bottomSheet = false,
+}) => edit(
   c,
   x == null ? '新建案件' : '编辑案件',
   [
@@ -19,6 +24,7 @@ Future<bool> caseForm(BuildContext c, JurionaApi api, [Json? x]) => edit(
       data: b,
     );
   },
+  bottomSheet: bottomSheet,
   initial: x ?? {},
 );
 Widget caseTile(
@@ -188,7 +194,7 @@ class CaseDetail extends StatelessWidget {
               TonalButton(
                 label: '编辑案件',
                 onPressed: () async {
-                  if (await caseForm(c, api, x)) {
+                  if (await caseForm(c, api, x: x)) {
                     reload();
                   }
                 },

@@ -75,60 +75,74 @@ class _AiState extends State<AiPage> {
     FocusScope.of(context).unfocus();
   }
 
+  ConversationHistory historyList(
+    bool mode, {
+    ValueChanged<Json>? onSelected,
+  }) => ConversationHistory(api, mode, conversations.id, (id) {
+    if (!mounted) return;
+    final current = conversations.id == id && mode == agent;
+    setState(() {
+      conversations.forget(mode, id);
+      if (current) restoreDraft();
+    });
+  }, onSelected: onSelected);
+
+  Widget historyPopup() {
+    if (busy) {
+      return const PopupMenu(items: [PopupMenuItem(label: '请等待当前操作完成')]);
+    }
+    final mode = agent;
+    return historyList(
+      mode,
+      onSelected: (row) {
+        if (mounted) guard(context, () => selectHistory(mode, row));
+      },
+    );
+  }
+
   void history() {
     if (busy) return;
     FocusScope.of(context).unfocus();
     guard(context, () async {
       final mode = agent;
-      final x = await drawer<Json>(
-        context,
-        ConversationHistory(api, mode, conversations.id, (id) {
-          if (!mounted) return;
-          final current = conversations.id == id && mode == agent;
-          setState(() {
-            conversations.forget(mode, id);
-            if (current) restoreDraft();
-          });
-        }),
-      );
-      if (!mounted || x == null || mode != agent) return;
-      final id = x['id'] as String?;
-      if (id == null) {
-        newConversation();
-        return;
-      }
-      setState(() {
-        busy = true;
-        error = null;
-      });
-      try {
-        final linked = x['caseId'] as String?;
-        if (mode && linked != null) {
-          caseNames[linked] = (await api.get('/cases/$linked'))['title'];
-        }
-        final turns = mode ? null : await readChat(api, id, () => mounted);
-        if (mounted) {
-          setState(() {
-            conversations.select(
-              input.text,
-              id,
-              linked: linked,
-              history: turns,
-            );
-            restoreDraft();
-          });
-        }
-      } on DioException catch (e) {
-        if (mounted && [403, 404].contains(e.response?.statusCode)) {
-          final selected = conversations.id == id;
-          conversations.forget(mode, id);
-          if (selected) restoreDraft();
-        }
-        rethrow;
-      } finally {
-        if (mounted) setState(() => busy = false);
-      }
+      final row = await drawer<Json>(context, historyList(mode));
+      if (row != null) await selectHistory(mode, row);
     });
+  }
+
+  Future<void> selectHistory(bool mode, Json x) async {
+    if (!mounted || busy || mode != agent) return;
+    final id = x['id'] as String?;
+    if (id == null) {
+      newConversation();
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final linked = x['caseId'] as String?;
+      if (mode && linked != null) {
+        caseNames[linked] = (await api.get('/cases/$linked'))['title'];
+      }
+      final turns = mode ? null : await readChat(api, id, () => mounted);
+      if (mounted) {
+        setState(() {
+          conversations.select(input.text, id, linked: linked, history: turns);
+          restoreDraft();
+        });
+      }
+    } on DioException catch (e) {
+      if (mounted && [403, 404].contains(e.response?.statusCode)) {
+        final selected = conversations.id == id;
+        conversations.forget(mode, id);
+        if (selected) restoreDraft();
+      }
+      rethrow;
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   Future<void> pickCase() async {

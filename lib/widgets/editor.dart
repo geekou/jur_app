@@ -81,13 +81,51 @@ Future<bool> edit(
   Json initial = const {},
   String? note,
   String submit = '保存',
-}) async =>
-    await showPage<bool>(
-      c,
-      title,
-      Editor(fields, save, initial, note, submit),
-    ) ??
-    false;
+  bool bottomSheet = false,
+}) async {
+  final editor = Editor(fields, save, initial, note, submit);
+  if (!bottomSheet) return await showPage<bool>(c, title, editor) ?? false;
+
+  // Use the bottom presentation on desktop too; showFormSheet centers it there.
+  return await sheetNavigatorOf(c).push<bool>(
+        SnapSheetRoute<bool>(
+          fitsContent: true,
+          detents: const [0.76, 0.9],
+          sheetBarrierColor: c.colorScheme.modalScrim,
+          barrierLabel: UiLocalizations.of(c).close,
+          builder: (context, _) => SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SheetToolBar(
+                  appBar: SizedBox(
+                    height: sheetToolbarHeight,
+                    child: AppBar(
+                      toolbarHeight: sheetToolbarHeight,
+                      centerTitle: true,
+                      title: Text(title),
+                      leading: Center(
+                        child: TonalButtonTheme(
+                          size: TonalButtonSize.section,
+                          child: icon(
+                            Glyphs.close,
+                            '关闭',
+                            () => Navigator.maybePop(context),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Flexible(child: editor),
+              ],
+            ),
+          ),
+        ),
+      ) ??
+      false;
+}
 
 class Editor extends StatefulWidget {
   const Editor(
@@ -180,6 +218,7 @@ class _EditorState extends State<Editor> {
   Widget build(BuildContext context) => PopScope(
     canPop: !busy,
     child: Align(
+      heightFactor: 1,
       alignment: Alignment.topCenter,
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),

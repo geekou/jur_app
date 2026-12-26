@@ -29,7 +29,7 @@ class Stub extends JurionaApi {
 }
 
 void main() {
-  testWidgets('手机切换模式、选择案件和打开会话抽屉', (t) async {
+  testWidgets('手机切换模式、选择案件和打开会话弹窗', (t) async {
     await t.binding.setSurfaceSize(const Size(375, 812));
     addTearDown(() => t.binding.setSurfaceSize(null));
     await t.pumpWidget(JurionaApp(api: Stub(), mobile: true));
@@ -49,6 +49,7 @@ void main() {
       find.byWidgetPredicate((w) => w is IconButton && w.tooltip == '展开菜单'),
     );
     await t.pumpAndSettle();
+    expect(find.byType(PopupMenu), findsOneWidget);
     expect(find.text('Agent 会话'), findsOneWidget);
     await t.tap(find.text('新建会话').last);
     await t.pumpAndSettle();
@@ -116,7 +117,7 @@ void main() {
     await result;
     await t.pumpAndSettle();
   });
-  testWidgets('全局快捷操作、站内搜索和暗色模式菜单', (t) async {
+  testWidgets('全局快捷操作、站内搜索和深浅色切换', (t) async {
     await t.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => t.binding.setSurfaceSize(null));
     await t.pumpWidget(JurionaApp(api: Stub(), mobile: true));
@@ -143,10 +144,23 @@ void main() {
     await t.tap(find.byTooltip('更多'));
     await t.pumpAndSettle();
     expect(find.text('刷新'), findsOneWidget);
-    expect(find.text('暗色模式'), findsOneWidget);
-    await t.tap(find.text('暗色模式'));
+    expect(find.text('切换到深色'), findsOneWidget);
+    expect(find.text('切换到浅色'), findsNothing);
+    await t.tap(find.text('切换到深色'));
     await t.pumpAndSettle();
     expect(t.widget<PrismApp>(find.byType(PrismApp)).themeMode, ThemeMode.dark);
+    expect(find.byType(PopupMenu), findsNothing);
+
+    await t.tap(find.byTooltip('更多'));
+    await t.pumpAndSettle();
+    expect(find.text('切换到浅色'), findsOneWidget);
+    expect(find.text('切换到深色'), findsNothing);
+    await t.tap(find.text('切换到浅色'));
+    await t.pumpAndSettle();
+    expect(
+      t.widget<PrismApp>(find.byType(PrismApp)).themeMode,
+      ThemeMode.light,
+    );
     expect(find.byTooltip('新建'), findsOneWidget);
     expect(find.byTooltip('搜索'), findsOneWidget);
     expect(find.byTooltip('更多'), findsOneWidget);
@@ -178,6 +192,7 @@ void main() {
           find.byWidgetPredicate((w) => w is IconButton && w.tooltip == '展开菜单'),
         );
         await t.pumpAndSettle();
+        expect(find.byType(PopupMenu), findsOneWidget);
         await t.tap(find.text('客户管理').last);
         await t.pumpAndSettle();
         expect(find.byType(Clients), findsOneWidget);

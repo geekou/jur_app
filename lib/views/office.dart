@@ -1,6 +1,11 @@
 part of '../application.dart';
 
-Future<bool> clientForm(BuildContext c, JurionaApi api, [Json? x]) => edit(
+Future<bool> clientForm(
+  BuildContext c,
+  JurionaApi api, {
+  Json? x,
+  bool bottomSheet = false,
+}) => edit(
   c,
   x == null ? '新建客户' : '客户档案',
   const [
@@ -23,6 +28,7 @@ Future<bool> clientForm(BuildContext c, JurionaApi api, [Json? x]) => edit(
       data: b,
     );
   },
+  bottomSheet: bottomSheet,
   initial: x ?? {},
 );
 
@@ -60,7 +66,7 @@ class Clients extends StatelessWidget {
             glyph: personIcon,
             sub: join([x['phone'], x['email']]),
             tap: () async {
-              if (await clientForm(c, api, x)) {
+              if (await clientForm(c, api, x: x)) {
                 reload();
               }
             },
@@ -74,6 +80,7 @@ Future<bool> planForm(
   BuildContext c,
   JurionaApi api,
   bool event, {
+  bool bottomSheet = false,
   Json? x,
   DateTime? selectedDay,
   String? caseId,
@@ -81,7 +88,7 @@ Future<bool> planForm(
   final path = event ? '/calendar-events' : '/tasks';
   return edit(
     c,
-    '${x == null ? '新增' : '编辑'}${event ? '日程' : '待办'}',
+    bottomSheet ? '新建待办' : '${x == null ? '新增' : '编辑'}${event ? '日程' : '待办'}',
     [
       const Field('title', '标题', required: true),
       if (event) ...[
@@ -120,6 +127,7 @@ Future<bool> planForm(
         data: b,
       );
     },
+    bottomSheet: bottomSheet,
     initial: ifPlan(x),
     note: '时间按设备本地时区填写。',
   );
@@ -362,7 +370,7 @@ class Finance extends StatelessWidget {
     ).wait,
     (c, data, reload) {
       Future<void> entry([Json? x]) async {
-        if (await financialEntryForm(c, api, x)) {
+        if (await financialEntryForm(c, api, x: x)) {
           reload();
         }
       }
@@ -430,37 +438,42 @@ class Finance extends StatelessWidget {
   );
 }
 
-Future<bool> financialEntryForm(BuildContext c, JurionaApi api, [Json? x]) =>
-    edit(
-      c,
-      '收支流水',
-      [
-        const Field(
-          'entryType',
-          '类型',
-          choices: {'income': '收入', 'expense': '支出'},
-          initial: 'income',
-        ),
-        const Field('amount', '金额', required: true),
-        Field(
-          'occurredOn',
-          '交易日期',
-          date: true,
-          initial: day(DateTime.now()),
-          required: true,
-        ),
-        const Field('category', '类别'),
-        const Field('description', '说明'),
-      ],
-      (b) async {
-        await api.request(
-          x == null ? 'POST' : 'PATCH',
-          x == null ? '/financial-entries' : '/financial-entries/${x['id']}',
-          data: b,
-        );
-      },
-      initial: x ?? {},
+Future<bool> financialEntryForm(
+  BuildContext c,
+  JurionaApi api, {
+  Json? x,
+  bool bottomSheet = false,
+}) => edit(
+  c,
+  bottomSheet ? '新建流水' : '收支流水',
+  [
+    const Field(
+      'entryType',
+      '类型',
+      choices: {'income': '收入', 'expense': '支出'},
+      initial: 'income',
+    ),
+    const Field('amount', '金额', required: true),
+    Field(
+      'occurredOn',
+      '交易日期',
+      date: true,
+      initial: day(DateTime.now()),
+      required: true,
+    ),
+    const Field('category', '类别'),
+    const Field('description', '说明'),
+  ],
+  (b) async {
+    await api.request(
+      x == null ? 'POST' : 'PATCH',
+      x == null ? '/financial-entries' : '/financial-entries/${x['id']}',
+      data: b,
     );
+  },
+  bottomSheet: bottomSheet,
+  initial: x ?? {},
+);
 
 class Bill extends StatelessWidget {
   const Bill(this.api, this.id, {super.key});

@@ -31,46 +31,43 @@ class _ShellState extends State<AppShell> {
     });
   }
 
-  Future<void> menu() async {
-    if (index == 2) {
-      aiKey.currentState?.history();
-      return;
-    }
-    final cases = index == 1;
-    final titles = cases ? caseTabs : ['法规导航', '法律资讯'];
-    final glyphs = cases ? caseIcons : [lawIcon, mailIcon];
-    final picked = await drawer<int>(
-      context,
-      Builder(
-        builder: (c) => menuBody(c, mainTabs[index], [
+  Widget mobileMenu() => PopupAnchor(
+    placement: PopupPlacement.overAnchorStart,
+    targetBuilder: (open) => icon(menuIcon, '展开菜单', open),
+    popupBuilder: (_) {
+      if (index == 2) return aiKey.currentState!.historyPopup();
+      final cases = index == 1;
+      final titles = cases ? caseTabs : const ['法规导航', '法律资讯'];
+      final glyphs = cases ? caseIcons : const [lawIcon, mailIcon];
+      return PopupMenu(
+        items: [
           for (var i = 0; i < titles.length; i++)
-            tile(
-              c,
-              titles[i],
+            PopupMenuItem(
+              label: titles[i],
               glyph: glyphs[i],
-              selected: i == (cases ? section : law),
-              tap: () => Navigator.pop(c, i),
+              checked: i == (cases ? section : law),
+              onPressed: () {
+                if (!mounted) return;
+                setState(() {
+                  if (cases) {
+                    section = i;
+                  } else {
+                    law = i;
+                  }
+                });
+              },
             ),
-        ]),
-      ),
-    );
-    if (mounted && picked != null) {
-      setState(() {
-        if (cases) {
-          section = picked;
-        } else {
-          law = picked;
-        }
-      });
-    }
-  }
+        ],
+      );
+    },
+  );
 
   Future<void> quickCreate(BuildContext c, int action) async {
     final saving = switch (action) {
-      0 => caseForm(c, api),
-      1 => clientForm(c, api),
-      2 => planForm(c, api, false),
-      _ => financialEntryForm(c, api),
+      0 => caseForm(c, api, bottomSheet: true),
+      1 => clientForm(c, api, bottomSheet: true),
+      2 => planForm(c, api, false, bottomSheet: true),
+      _ => financialEntryForm(c, api, bottomSheet: true),
     };
     final saved = await saving;
     if (saved && mounted && c.mounted) {
@@ -86,7 +83,7 @@ class _ShellState extends State<AppShell> {
       guard(c, () async {
         final info = await api.get('/clients/${result['id']}');
         if (c.mounted) {
-          await clientForm(c, api, info);
+          await clientForm(c, api, x: info);
         }
       });
     }
@@ -101,8 +98,8 @@ class _ShellState extends State<AppShell> {
     }
   }
 
-  Widget topActions(BuildContext c) => Row(
-    mainAxisSize: MainAxisSize.min,
+  Widget topActions(BuildContext c) => TonalButtonGroup(
+    size: TonalButtonSize.section,
     children: [
       PopupAnchor(
         targetBuilder: (open) => icon(plusIcon, '新建', open),
@@ -141,27 +138,25 @@ class _ShellState extends State<AppShell> {
       ),
       PopupAnchor(
         targetBuilder: (open) => icon(Glyphs.more, '更多', open),
-        popupBuilder: (_) => PopupMenu(
-          items: [
-            PopupMenuItem(
-              label: '刷新',
-              glyph: refreshIcon,
-              onPressed: refreshCurrent,
-            ),
-            PopupMenuItem(
-              label: '暗色模式',
-              subtitle: '切换应用外观',
-              glyph: settingsIcon,
-              checked: c.colorScheme.brightness == Brightness.dark,
-              keepsOpen: true,
-              onPressed: () => widget.onThemeModeChanged(
-                c.colorScheme.brightness == Brightness.dark
-                    ? ThemeMode.light
-                    : ThemeMode.dark,
+        popupBuilder: (context) {
+          final dark = context.colorScheme.brightness == Brightness.dark;
+          return PopupMenu(
+            items: [
+              PopupMenuItem(
+                label: '刷新',
+                glyph: refreshIcon,
+                onPressed: refreshCurrent,
               ),
-            ),
-          ],
-        ),
+              PopupMenuItem(
+                label: dark ? '切换到浅色' : '切换到深色',
+                glyph: settingsIcon,
+                onPressed: () => widget.onThemeModeChanged(
+                  dark ? ThemeMode.light : ThemeMode.dark,
+                ),
+              ),
+            ],
+          );
+        },
       ),
     ],
   );
@@ -217,9 +212,15 @@ class _ShellState extends State<AppShell> {
         bar(
           c,
           title,
-          leading: (mobile && (index == 1 || index == 3)) || index == 2
-              ? icon(menuIcon, '展开菜单', menu)
-              : null,
+          leading: switch ((mobile, index)) {
+            (true, 1 || 2 || 3) => mobileMenu(),
+            (false, 2) => icon(
+              menuIcon,
+              '展开菜单',
+              () => aiKey.currentState?.history(),
+            ),
+            _ => null,
+          },
           actions: [topActions(c)],
         ),
         Expanded(
