@@ -38,11 +38,11 @@ jobs:
             command: flutter build windows --release --no-pub
             output: juriona-windows.zip
           - target: ios
-            runner: macos-latest
+            runner: macos-15-intel
             command: flutter build ios --release --no-codesign --no-pub
             output: juriona-ios.zip
           - target: macos
-            runner: macos-latest
+            runner: macos-15-intel
             command: flutter build macos --release --no-pub
             output: juriona-macos.zip
     runs-on: ${{ matrix.runner }}
