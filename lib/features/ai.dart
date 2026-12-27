@@ -9,15 +9,9 @@ Widget _aiDisclaimer(BuildContext c) => Text(
 );
 
 class AiPage extends StatefulWidget {
-  const AiPage(
-    this.api, {
-    super.key,
-    required this.mobileActions,
-    this.onMobileSwipe,
-  });
+  const AiPage(this.api, {super.key, required this.mobileActions});
   final JurionaApi api;
   final WidgetBuilder mobileActions;
-  final ValueChanged<bool>? onMobileSwipe;
   @override
   State<AiPage> createState() => _AiState();
 }
@@ -33,7 +27,6 @@ class _AiState extends State<AiPage> {
   final mobileScroll = ScrollController();
   final mobileDrafts = <ThreadKey, _MobileAiDraft>{};
   bool followLatest = true;
-  double messageDragStart = 0;
   bool preparing = false;
   double? attachmentProgress;
   _MobileAiActivity? activity;

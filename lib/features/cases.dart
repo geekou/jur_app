@@ -226,7 +226,9 @@ class CaseDetail extends StatelessWidget {
               tap: () => showPage(
                 c,
                 entry.value,
-                CaseRecords(api, url, entry.key, owner),
+                entry.key == 'documents'
+                    ? CaseDocuments(api, url, owner)
+                    : CaseRecords(api, url, entry.key, owner),
               ),
             ),
         tile(
@@ -256,10 +258,6 @@ class CaseRecords extends StatelessWidget {
     final path = '$root/$kind';
     return Remote(() => api.items(path), (c, rows, reload) {
       Future<void> modify([Json? row]) async {
-        if (kind == 'documents') {
-          await upload(c, api, path, reload, document: row, owner: owner);
-          return;
-        }
         if (kind == 'law-links') {
           await showPage(c, '选择法规', Library(api, 'laws', casePath: path));
           reload();
@@ -303,13 +301,9 @@ class CaseRecords extends StatelessWidget {
       return page([
         Row(
           children: [
-            if (owner || kind == 'documents')
+            if (owner)
               TonalButton(
-                label: kind == 'documents'
-                    ? '上传材料'
-                    : kind == 'law-links'
-                    ? '关联法规'
-                    : '新增',
+                label: kind == 'law-links' ? '关联法规' : '新增',
                 glyph: plusIcon,
                 onPressed: () => guard(c, () => modify()),
               ),
@@ -321,14 +315,6 @@ class CaseRecords extends StatelessWidget {
         if (rows.isEmpty) muted(c, '暂无记录'),
         for (final x in rows)
           switch (kind) {
-            'documents' => documentTile(
-              c,
-              api,
-              x,
-              reload,
-              () => guard(c, () => modify(x)),
-              owner,
-            ),
             'collaborators' => tile(
               c,
               x['displayName'],
@@ -366,6 +352,123 @@ class CaseRecords extends StatelessWidget {
   }
 }
 
+class CaseDocuments extends StatelessWidget {
+  const CaseDocuments(
+    this.api,
+    this.root,
+    this.owner, {
+    this.folder,
+    super.key,
+  });
+  final JurionaApi api;
+  final String root;
+  final bool owner;
+  final Json? folder;
+
+  String get _foldersPath => '$root/document-folders';
+
+  Future<List<Json>?> _folders() async {
+    if (folder != null) return const [];
+    try {
+      return await api.items(_foldersPath);
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) return null;
+      rethrow;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final path = '$root/documents';
+    final folderId = folder?['id'] as String?;
+    return Remote(() => (api.items(path), _folders()).wait, (c, data, reload) {
+      final (documents, folders) = data;
+      final rows = documents.where(
+        (doc) => folders == null || doc['folderId'] == folderId,
+      );
+      return page([
+        Row(
+          children: [
+            Expanded(
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  TonalButton(
+                    label: '上传材料',
+                    glyph: plusIcon,
+                    onPressed: () => guard(
+                      c,
+                      () => upload(
+                        c,
+                        api,
+                        path,
+                        reload,
+                        owner: owner,
+                        folderId: folderId,
+                      ),
+                    ),
+                  ),
+                  if (folder == null && folders != null)
+                    TonalButton(
+                      label: '新建文件夹',
+                      glyph: _documentFolderGlyph,
+                      onPressed: () async {
+                        if (await edit(
+                          c,
+                          '新建文件夹',
+                          const [Field('name', '文件夹名称', required: true)],
+                          (body) async => await api.post(_foldersPath, body),
+                          note: '文件夹名称对有权查看本案的成员可见；材料仍按各自权限显示。',
+                        )) {
+                          reload();
+                        }
+                      },
+                    ),
+                ],
+              ),
+            ),
+            icon(refreshIcon, '刷新', reload),
+          ],
+        ),
+        gap,
+        if (folders == null) muted(c, '当前服务器版本不支持材料文件夹'),
+        for (final item in folders ?? const <Json>[])
+          tile(
+            c,
+            item['name'],
+            glyph: _documentFolderGlyph,
+            tap: () => showPage(
+              c,
+              item['name'],
+              CaseDocuments(api, root, owner, folder: item),
+            ),
+          ),
+        if (rows.isEmpty && (folders?.isEmpty ?? true)) muted(c, '暂无材料'),
+        for (final row in rows)
+          documentTile(
+            c,
+            api,
+            row,
+            reload,
+            () => guard(
+              c,
+              () => upload(c, api, path, reload, document: row, owner: owner),
+            ),
+            owner,
+          ),
+      ]);
+    });
+  }
+}
+
+const _documentFolderGlyph = Glyph([
+  GlyphPath(
+    'M2 7Q2 5 4 5H10L12 8H20Q22 8 22 10V18Q22 20 20 20H4Q2 20 2 18Z',
+    role: GlyphRole.line,
+  ),
+]);
+
 Future<void> upload(
   BuildContext c,
   JurionaApi api,
@@ -373,6 +476,7 @@ Future<void> upload(
   VoidCallback reload, {
   Json? document,
   bool owner = true,
+  String? folderId,
 }) async {
   final file = await openFile();
   if (file == null || !c.mounted) {
@@ -395,12 +499,13 @@ Future<void> upload(
           initial: owner ? 'private' : 'shared',
           choices: {if (owner) 'private': '仅本人', 'shared': '案件共享'},
         ),
-        const Field(
-          'downloadAllowed',
-          '允许协作者下载',
-          initial: 'false',
-          choices: {'false': '否', 'true': '是'},
-        ),
+        if (owner)
+          const Field(
+            'downloadAllowed',
+            '允许协作者下载',
+            initial: 'false',
+            choices: {'false': '否', 'true': '是'},
+          ),
       ],
     ],
     (b) async {
@@ -409,6 +514,7 @@ Future<void> upload(
         document == null ? path : '/documents/${document['id']}/versions',
         data: FormData.fromMap({
           ...b,
+          'folderId': ?folderId,
           'file': await MultipartFile.fromFile(file.path, filename: file.name),
         }),
       );
@@ -436,6 +542,9 @@ Widget documentTile(
     c,
     title,
     glyph: lawIcon,
+    titleWidget: own
+        ? _DocumentName(api, x, reload, key: ValueKey(x['id']))
+        : null,
     sub: join([
       v['filename'],
       'v${v['versionNumber']}',
@@ -461,72 +570,7 @@ Widget documentTile(
                   glyph: Glyphs.eye,
                   tap: () => showPage(ctx, title, Preview(api, x)),
                 ),
-              tile(
-                ctx,
-                '下载',
-                glyph: Glyphs.chevronDown,
-                tap: () => guard(ctx, () async {
-                  final name = Uri.file(
-                    v['filename'].toString().replaceAll('\\', '/'),
-                  ).pathSegments.last;
-                  final bytes = await api.request(
-                    'GET',
-                    '/documents/${x['id']}/content',
-                    type: ResponseType.bytes,
-                  ) as Uint8List;
-                  if (Platform.isIOS || Platform.isAndroid) {
-                    final dir = await getApplicationDocumentsDirectory();
-                    final file = File(
-                      '${dir.path}/${DateTime.now().millisecondsSinceEpoch}-$name',
-                    );
-                    await file.writeAsBytes(bytes);
-                    if (ctx.mounted) {
-                      await notify(ctx, '已保存至应用文档目录：${file.path}');
-                    }
-                  } else {
-                    final location = await getSaveLocation(suggestedName: name);
-                    if (location != null) {
-                      await XFile.fromData(bytes).saveTo(location.path);
-                    }
-                  }
-                }),
-              ),
-              CommitButton('文字识别 OCR', () async {
-                if (!await confirm(
-                      ctx,
-                      '授权外发材料？',
-                      '将把「$title」的最新版本通过后端发送给 DeepSeek 进行文字识别，请确认有权外发该材料。',
-                      action: '授权识别',
-                    ) ||
-                    !ctx.mounted) {
-                  return;
-                }
-                final job = await api.post('/ai/documents/${x['id']}/ocr', {
-                  'confirmed': true,
-                  'purpose': 'text_recognition',
-                });
-                if (ctx.mounted) {
-                  final state = ctx.findAncestorStateOfType<_AppState>()!;
-                  state.ocrJobs[x['id']] = job['id'];
-                  await showPage(
-                    ctx,
-                    '识别结果',
-                    TaskProgress(api, '/ai/document-jobs/${job['id']}'),
-                  );
-                }
-              }),
-              gap,
-              if (ctx.findAncestorStateOfType<_AppState>()!.ocrJobs[x['id']]
-                  case final String jobId)
-                tile(
-                  ctx,
-                  '查看本次登录的识别任务',
-                  tap: () => showPage(
-                    ctx,
-                    '识别结果',
-                    TaskProgress(api, '/ai/document-jobs/$jobId'),
-                  ),
-                ),
+              CommitButton('下载到本机', () => _downloadDocument(ctx, api, x, v)),
             ] else
               muted(ctx, '材料未通过扫描或无下载权限。'),
             if (own) ...[
@@ -540,46 +584,43 @@ Widget documentTile(
                   version();
                 },
               ),
-              tile(
-                ctx,
-                '标题与共享权限',
-                glyph: settingsIcon,
-                tap: () async {
-                  final ok = await edit(
-                    ctx,
-                    '材料权限',
-                    [
-                      const Field('title', '材料标题', required: true),
-                      Field(
-                        'visibility',
-                        '可见范围',
-                        choices: {
-                          if (caseOwner) 'private': '仅本人',
-                          'shared': '案件共享',
-                        },
-                      ),
-                      const Field(
-                        'downloadAllowed',
-                        '允许协作者下载',
-                        choices: {'true': '允许', 'false': '禁止'},
-                      ),
-                    ],
-                    (b) async {
-                      b['downloadAllowed'] =
-                          b['visibility'] == 'shared' &&
-                          b['downloadAllowed'] == 'true';
-                      await api.request(
-                        'PATCH',
-                        '/documents/${x['id']}',
-                        data: b,
-                      );
-                    },
-                    initial: x,
-                    note: '协作者还需具有该案件的下载授权。',
-                  );
-                  if (ok && ctx.mounted) Navigator.pop(ctx);
-                },
-              ),
+              if (caseOwner)
+                tile(
+                  ctx,
+                  '共享权限',
+                  glyph: settingsIcon,
+                  tap: () async {
+                    final ok = await edit(
+                      ctx,
+                      '材料权限',
+                      const [
+                        Field(
+                          'visibility',
+                          '可见范围',
+                          choices: {'private': '仅本人', 'shared': '案件共享'},
+                        ),
+                        Field(
+                          'downloadAllowed',
+                          '允许协作者下载',
+                          choices: {'true': '允许', 'false': '禁止'},
+                        ),
+                      ],
+                      (b) async {
+                        b['downloadAllowed'] =
+                            b['visibility'] == 'shared' &&
+                            b['downloadAllowed'] == 'true';
+                        await api.request(
+                          'PATCH',
+                          '/documents/${x['id']}',
+                          data: b,
+                        );
+                      },
+                      initial: x,
+                      note: '协作者还需具有该案件的下载授权。',
+                    );
+                    if (ok && ctx.mounted) Navigator.pop(ctx);
+                  },
+                ),
             ],
           ]),
         ),
@@ -587,6 +628,159 @@ Widget documentTile(
       reload();
     },
   );
+}
+
+class _DocumentName extends StatefulWidget {
+  const _DocumentName(this.api, this.document, this.reload, {super.key});
+  final JurionaApi api;
+  final Json document;
+  final VoidCallback reload;
+
+  @override
+  State<_DocumentName> createState() => _DocumentNameState();
+}
+
+class _DocumentNameState extends State<_DocumentName> {
+  final input = TextEditingController();
+  bool editing = false, saving = false;
+  String? error;
+
+  String get title => widget.document['title'] as String;
+
+  @override
+  void dispose() {
+    input.dispose();
+    super.dispose();
+  }
+
+  Future<void> save() async {
+    if (saving) return;
+    final name = input.text.trim();
+    if (name.isEmpty) {
+      setState(() => error = '请输入材料名称');
+      return;
+    }
+    if (name == title) {
+      setState(() => editing = false);
+      return;
+    }
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      await widget.api.request(
+        'PATCH',
+        '/documents/${widget.document['id']}',
+        data: {'title': name},
+      );
+      if (!mounted) return;
+      setState(() {
+        widget.document['title'] = name;
+        editing = false;
+        saving = false;
+      });
+      widget.reload();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          saving = false;
+          error = explain(e);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      if (editing) ...[
+        Expanded(
+          child: TextField(
+            controller: input,
+            autofocus: true,
+            enabled: !saving,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => save(),
+            decoration: InputDecoration(errorText: error),
+          ),
+        ),
+        icon(Glyphs.check, '保存名称', saving ? null : save),
+        icon(
+          Glyphs.close,
+          '取消改名',
+          saving ? null : () => setState(() => editing = false),
+        ),
+      ] else ...[
+        Flexible(
+          child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
+        ),
+        icon(_writeGlyph, '重命名材料：$title', () {
+          input.value = TextEditingValue(
+            text: title,
+            selection: TextSelection(baseOffset: 0, extentOffset: title.length),
+          );
+          setState(() {
+            error = null;
+            editing = true;
+          });
+        }),
+      ],
+    ],
+  );
+}
+
+Future<void> _downloadDocument(
+  BuildContext c,
+  JurionaApi api,
+  Json doc,
+  Json version,
+) async {
+  final original = version['filename'].toString().split(RegExp(r'[/\\]')).last;
+  var name = String.fromCharCodes((doc['title'] as String).runes.take(60))
+      .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), '_')
+      .trim()
+      .replaceFirst(RegExp(r'[. ]+$'), '');
+  if (name.isEmpty) name = '材料';
+  final extension = RegExp(r'\.[A-Za-z0-9]{1,16}$').firstMatch(original)?[0];
+  if (extension != null &&
+      !name.toLowerCase().endsWith(extension.toLowerCase())) {
+    name += extension;
+  }
+  final mobile = Platform.isAndroid || Platform.isIOS;
+  final location = mobile ? null : await getSaveLocation(suggestedName: name);
+  if ((!mobile && location == null) || !c.mounted) return;
+
+  final bytes = await api.request(
+    'GET',
+    '/documents/${doc['id']}/content',
+    type: ResponseType.bytes,
+  ) as Uint8List;
+  if (!c.mounted) return;
+  if (mobile) {
+    final cache = await getTemporaryDirectory();
+    final work = await cache.createTemp('juriona-export-');
+    try {
+      final file = await File('${work.path}/$name').writeAsBytes(bytes);
+      if (!c.mounted) return;
+      final saved = await const MethodChannel('juriona/document_export')
+          .invokeMethod<bool>('save', {
+            'path': file.path,
+            'name': name,
+            'mimeType': version['contentType'] ?? 'application/octet-stream',
+          });
+      if (saved != true || !c.mounted) return;
+    } finally {
+      try {
+        await work.delete(recursive: true);
+      } on FileSystemException {
+        // A cache cleanup failure does not invalidate the saved copy.
+      }
+    }
+  } else {
+    await XFile.fromData(bytes).saveTo(location!.path);
+  }
+  if (c.mounted) await notify(c, '已保存到本机');
 }
 
 String? previewType(Json v) {

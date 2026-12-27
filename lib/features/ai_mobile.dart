@@ -188,32 +188,27 @@ extension _MobileAi on _AiState {
     return Column(
       children: [
         if (!compact)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-            child: Row(
-              children: [
-                icon(menuIcon, '历史会话', locked ? null : history),
-                Flexible(
-                  flex: 12,
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: _AiModeSwitch(
-                      agent: agent,
-                      onChanged: locked ? null : changeMode,
-                    ),
-                  ),
+          _topBarRow(c, [
+            icon(menuIcon, '历史会话', locked ? null : history),
+            Flexible(
+              flex: 12,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: _AiModeSwitch(
+                  agent: agent,
+                  onChanged: locked ? null : changeMode,
                 ),
-                IconButton(
-                  tooltip: '新建会话',
-                  icon: const GlyphIcon(_writeGlyph),
-                  iconSize: 19,
-                  onPressed: locked ? null : newConversation,
-                ),
-                const Spacer(),
-                widget.mobileActions(c),
-              ],
+              ),
             ),
-          ),
+            IconButton(
+              tooltip: '新建会话',
+              icon: const GlyphIcon(_writeGlyph),
+              iconSize: 19,
+              onPressed: locked ? null : newConversation,
+            ),
+            const Spacer(),
+            widget.mobileActions(c),
+          ]),
         if (agent && !keyboard)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
@@ -228,21 +223,7 @@ extension _MobileAi on _AiState {
               ),
             ),
           ),
-        Expanded(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onHorizontalDragDown: (details) {
-              messageDragStart = details.globalPosition.dx;
-            },
-            onHorizontalDragEnd: (details) {
-              final dx = details.globalPosition.dx - messageDragStart;
-              if (dx.abs() < 56 || widget.onMobileSwipe == null) return;
-              FocusScope.of(c).unfocus();
-              widget.onMobileSwipe!(dx < 0);
-            },
-            child: messages.isEmpty ? mobileWelcome() : mobileMessages(),
-          ),
-        ),
+        Expanded(child: messages.isEmpty ? mobileWelcome() : mobileMessages()),
         if (error != null && !compact)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),

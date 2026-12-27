@@ -42,6 +42,7 @@ Widget tile(
   VoidCallback? tap,
   Widget? end,
   bool selected = false,
+  Widget? titleWidget,
 }) => Padding(
   padding: const EdgeInsets.only(bottom: 7),
   child: panel(
@@ -54,7 +55,9 @@ Widget tile(
         leading: glyph == null
             ? null
             : GlyphIcon(glyph, color: c.colorScheme.primary),
-        title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
+        title:
+            titleWidget ??
+            Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
         subtitle: sub == null || sub.isEmpty
             ? null
             : Text(sub, maxLines: 2, overflow: TextOverflow.ellipsis),
@@ -84,24 +87,38 @@ Widget bar(
   String name, {
   Widget? leading,
   List<Widget> actions = const [],
-}) => Padding(
-  padding: const EdgeInsets.fromLTRB(12, 7, 12, 7),
-  child: Row(
-    children: [
-      ?leading,
-      const SizedBox(width: 5),
-      Expanded(
-        child: Text(
-          name,
-          style: AppTextStyle.pageTitle.of(c),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-      ),
-      ...actions,
-    ],
+}) => _topBarRow(c, [
+  ?leading,
+  const SizedBox(width: 5),
+  Expanded(
+    child: Text(
+      name,
+      style: AppTextStyle.pageTitle.of(c),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    ),
   ),
-);
+  ...actions,
+]);
+
+Widget _topBarRow(BuildContext c, List<Widget> children) {
+  final title = AppTextStyle.pageTitle;
+  final scaledLeading =
+      MediaQuery.textScalerOf(c).scale(title.size) * title.leading / title.size;
+  return Padding(
+    padding: const EdgeInsets.fromLTRB(12, 7, 12, 7),
+    child: ConstrainedBox(
+      // Reserve the same space even on tabs without a leading button.
+      constraints: BoxConstraints(
+        minHeight: ViewScope.isMobileOf(c)
+            ? math.max(kMinInteractiveDimension, scaledLeading)
+            : 0,
+      ),
+      child: Row(children: children),
+    ),
+  );
+}
+
 Widget screen(BuildContext c, Widget child) => Surface(
   color: SurfaceLevel.page.colorOf(c.colorScheme),
   child: SafeArea(

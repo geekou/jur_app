@@ -63,6 +63,8 @@ String explain(Object e) {
         'MAIL_PROVIDER_SIZE_LIMIT' => '邮件超过邮箱服务商大小限制',
         'INVALID_MAIL_ADDRESS' => '请检查收件人和抄送邮箱格式',
         'DOCUMENT_SCAN_REQUIRED' => '材料尚未通过扫描',
+        'INVALID_DOCUMENT_FOLDER_NAME' => '文件夹名称须为 1–120 个字符，不能包含斜杠或控制字符',
+        'DOCUMENT_FOLDER_EXISTS' => '本案件已有同名文件夹',
         'DRAFT_ALREADY_SENDING' => '草稿状态已改变，请刷新后核实发送结果',
         'MAIL_SEND_FAILED' => '发送失败，请先在邮箱核实投递结果',
         'CHAT_BUSY' => '当前会话正在生成回复',

@@ -163,6 +163,68 @@ void main() {
     expect(find.byTooltip('搜索'), findsOneWidget);
     expect(find.byTooltip('更多'), findsOneWidget);
   });
+  testWidgets('手机切换五个主页面时顶栏按钮保持对齐', (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(390, 844);
+    t.view.padding = const FakeViewPadding(top: 44, bottom: 34);
+    addTearDown(t.view.reset);
+    await t.pumpWidget(JurionaApp(api: Stub(), mobile: true));
+    await t.pumpAndSettle();
+
+    final actions = find.byType(TonalButtonGroup);
+    final homeBounds = t.getRect(actions);
+    final dock = find.byType(NavigationDock);
+    for (final (tab, leading) in [
+      (4, null),
+      (1, '展开菜单'),
+      (3, '展开菜单'),
+      (2, '历史会话'),
+    ]) {
+      t.widget<NavigationDock>(dock).onSelected(tab);
+      await t.pumpAndSettle();
+      expect(t.getRect(actions), homeBounds);
+      if (leading != null) {
+        final button = find.byWidgetPredicate(
+          (widget) => widget is IconButton && widget.tooltip == leading,
+        );
+        final bounds = t.getRect(button);
+        expect(bounds.center.dy, homeBounds.center.dy);
+        expect(bounds.height, greaterThanOrEqualTo(kMinInteractiveDimension));
+      }
+    }
+  }, variant: TargetPlatformVariant.mobile());
+
+  testWidgets('手机五个主页面可双向滑动切换，首尾不循环', (t) async {
+    await t.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(JurionaApp(api: Stub(), mobile: true));
+    await t.pumpAndSettle();
+
+    Future<void> swipe(double distance, Type page, int index) async {
+      await t.dragFrom(const Offset(195, 330), Offset(distance, 0));
+      await t.pumpAndSettle();
+      expect(find.byType(page), findsOneWidget);
+      final dock = find.byType(NavigationDock);
+      if (index == 2) {
+        expect(dock, findsNothing);
+      } else {
+        expect(t.widget<NavigationDock>(dock).selectedIndex, index);
+      }
+    }
+
+    await swipe(120, Home, 0);
+    await swipe(-40, Home, 0);
+    await swipe(-120, Cases, 1);
+    await swipe(-120, AiPage, 2);
+    await swipe(-120, Library, 3);
+    await swipe(-120, Profile, 4);
+    await swipe(-120, Profile, 4);
+    await swipe(120, Library, 3);
+    await swipe(120, AiPage, 2);
+    await swipe(120, Cases, 1);
+    await swipe(120, Home, 0);
+  });
+
   for (final mobile in [true, false]) {
     testWidgets(mobile ? '手机导航' : '桌面分栏', (t) async {
       await t.binding.setSurfaceSize(

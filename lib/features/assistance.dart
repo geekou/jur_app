@@ -149,10 +149,9 @@ class _CommitState extends State<CommitButton> {
 }
 
 class TaskProgress extends StatefulWidget {
-  const TaskProgress(this.api, this.path, {super.key, this.audio = false});
+  const TaskProgress(this.api, this.path, {super.key});
   final JurionaApi api;
   final String path;
-  final bool audio;
   @override
   State<TaskProgress> createState() => _ProgressState();
 }
@@ -204,12 +203,7 @@ class _ProgressState extends State<TaskProgress> {
     final c = context;
     final d = data;
     final status = d?['status'];
-    final result = d?['result'];
-    final text = widget.audio
-        ? (d?['transcript'])
-        : result is Map
-        ? result['text'] ?? result['content'] ?? jsonEncode(result)
-        : result;
+    final text = d?['transcript'];
     return page([
       heading(
         c,
@@ -229,63 +223,61 @@ class _ProgressState extends State<TaskProgress> {
       if (status == 'completed') ...[
         panel(c, SelectableText(text?.toString() ?? '')),
         gap,
-        if (widget.audio) ...[
-          TonalButton(
-            label: '校对转写',
-            onPressed: () async {
-              if (await edit(
-                c,
-                '校对转写',
-                [
-                  Field(
-                    'transcript',
-                    '转写内容',
-                    lines: 12,
-                    required: true,
-                    initial: text ?? '',
-                  ),
-                ],
-                (b) async {
-                  await widget.api.request('PATCH', widget.path, data: b);
-                },
-              )) {
-                load();
-              }
-            },
-          ),
-          gap,
-          CommitButton('保存到案件事项', () async {
-            final target =
-                d?['caseId'] ??
-                await showPage<String>(
-                  c,
-                  '选择案件',
-                  Lookup(
-                    '搜索案件',
-                    (q) => Remote(
-                      () => widget.api.items('/cases', {'q': q}),
-                      (ctx, rows, _) => page([
-                        for (final row in rows)
-                          if (row['isOwner'] == true)
-                            caseTile(
-                              ctx,
-                              row,
-                              () => Navigator.pop(ctx, row['id']),
-                            ),
-                      ]),
-                    ),
-                  ),
-                );
-            if (target == null || !c.mounted) return;
-            final info = await widget.api.get('/cases/$target');
-            if (!c.mounted ||
-                !await confirm(c, '确认保存？', '转写内容将写入「${info['title']}」的办理事项。')) {
-              return;
+        TonalButton(
+          label: '校对转写',
+          onPressed: () async {
+            if (await edit(
+              c,
+              '校对转写',
+              [
+                Field(
+                  'transcript',
+                  '转写内容',
+                  lines: 12,
+                  required: true,
+                  initial: text ?? '',
+                ),
+              ],
+              (b) async {
+                await widget.api.request('PATCH', widget.path, data: b);
+              },
+            )) {
+              load();
             }
-            await widget.api.post('${widget.path}/save', {'caseId': target});
-            if (c.mounted) await notify(c, '已保存至案件事项');
-          }),
-        ],
+          },
+        ),
+        gap,
+        CommitButton('保存到案件事项', () async {
+          final target =
+              d?['caseId'] ??
+              await showPage<String>(
+                c,
+                '选择案件',
+                Lookup(
+                  '搜索案件',
+                  (q) => Remote(
+                    () => widget.api.items('/cases', {'q': q}),
+                    (ctx, rows, _) => page([
+                      for (final row in rows)
+                        if (row['isOwner'] == true)
+                          caseTile(
+                            ctx,
+                            row,
+                            () => Navigator.pop(ctx, row['id']),
+                          ),
+                    ]),
+                  ),
+                ),
+              );
+          if (target == null || !c.mounted) return;
+          final info = await widget.api.get('/cases/$target');
+          if (!c.mounted ||
+              !await confirm(c, '确认保存？', '转写内容将写入「${info['title']}」的办理事项。')) {
+            return;
+          }
+          await widget.api.post('${widget.path}/save', {'caseId': target});
+          if (c.mounted) await notify(c, '已保存至案件事项');
+        }),
       ],
     ]);
   }
@@ -298,11 +290,7 @@ class Recordings extends StatelessWidget {
   Widget build(BuildContext context) =>
       Remote(() => api.items('/transcriptions'), (c, rows, reload) {
         Future<void> open(String id) async {
-          await showPage(
-            c,
-            '转写结果',
-            TaskProgress(api, '/transcriptions/$id', audio: true),
-          );
+          await showPage(c, '转写结果', TaskProgress(api, '/transcriptions/$id'));
           reload();
         }
 

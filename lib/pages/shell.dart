@@ -19,6 +19,7 @@ class _ShellState extends State<AppShell> {
   bool expanded = true;
   int generation = 0;
   bool plannerEvents = false;
+  double swipeStart = 0;
   JurionaApi get api => widget.api;
   final aiKey = GlobalKey<_AiState>();
   void select(int v, {int? sub}) {
@@ -29,6 +30,15 @@ class _ShellState extends State<AppShell> {
       }
       generation++;
     });
+  }
+
+  void finishSwipe(DragEndDetails details) {
+    final distance = details.globalPosition.dx - swipeStart;
+    if (distance.abs() < 56) return;
+    final next = index + (distance < 0 ? 1 : -1);
+    if (next < 0 || next >= mainTabs.length) return;
+    FocusScope.of(context).unfocus();
+    select(next);
   }
 
   Widget mobileMenu() => PopupAnchor(
@@ -243,10 +253,6 @@ class _ShellState extends State<AppShell> {
                 api,
                 key: aiKey,
                 mobileActions: (ctx) => topActions(ctx, mobileAi: true),
-                onMobileSwipe: (towardNextTab) {
-                  if (index != 2) return;
-                  select(towardNextTab ? index + 1 : index - 1);
-                },
               ),
             ],
           ),
@@ -265,7 +271,14 @@ class _ShellState extends State<AppShell> {
     return screen(
       c,
       mobile
-          ? body
+          ? GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onHorizontalDragDown: (details) {
+                swipeStart = details.globalPosition.dx;
+              },
+              onHorizontalDragEnd: finishSwipe,
+              child: body,
+            )
           : Row(
               children: [
                 NavigationSidebar(

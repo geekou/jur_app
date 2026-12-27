@@ -143,22 +143,33 @@ Widget planTile(
   JurionaApi api,
   Json x,
   bool event,
-  VoidCallback reload,
-) => tile(
-  c,
-  x['title'],
-  glyph: event ? calendarIcon : Glyphs.check,
-  sub: join([
-    timeOf(event ? x['startsAt'] ?? x['dueDate'] : x['dueAt']),
-    statuses[x['status']],
-    x['description'],
-  ]),
-  tap: () async {
-    if (await planForm(c, api, event, x: x)) {
-      reload();
-    }
-  },
-);
+  VoidCallback reload, {
+  DateTime? selectedDay,
+}) {
+  String displayTime(dynamic raw) {
+    final text = timeOf(raw);
+    if (selectedDay == null || !text.startsWith(day(selectedDay))) return text;
+    return text.length > 10 ? text.substring(11) : '全天';
+  }
+
+  final start = displayTime(event ? x['startsAt'] ?? x['dueDate'] : x['dueAt']);
+  final end = event && selectedDay != null ? displayTime(x['endsAt']) : '';
+  return tile(
+    c,
+    x['title'],
+    glyph: event ? calendarIcon : Glyphs.check,
+    sub: join([
+      end.isEmpty || end == start ? start : '$start – $end',
+      statuses[x['status']],
+      x['description'],
+    ]),
+    tap: () async {
+      if (await planForm(c, api, event, x: x)) {
+        reload();
+      }
+    },
+  );
+}
 
 class Planner extends StatefulWidget {
   const Planner(this.api, {super.key, this.caseId, this.initialEvents = false});
@@ -171,7 +182,16 @@ class Planner extends StatefulWidget {
 
 class _PlannerState extends State<Planner> {
   late bool events = widget.initialEvents;
+  DateTime month = _monthOf(DateTime.now());
   DateTime? selected;
+
+  static DateTime _monthOf(DateTime date) => DateTime(date.year, date.month);
+
+  void changeMonth(DateTime next) => setState(() {
+    month = next;
+    if (selected case final date? when _monthOf(date) != next) selected = null;
+  });
+
   @override
   Widget build(BuildContext context) => Column(
     children: [
@@ -187,53 +207,104 @@ class _PlannerState extends State<Planner> {
         child: Remote(
           () => widget.api.items(events ? '/calendar-events' : '/tasks'),
           (c, data, reload) {
-            final all = data.where(
-              (e) => widget.caseId == null || widget.caseId == e['caseId'],
-            );
-            final dates = <String, int>{};
-            String date(Json row) {
-              final t = timeOf(
-                events ? row['startsAt'] ?? row['dueDate'] : row['dueAt'],
-              );
-              return t.length < 10 ? '' : t.substring(0, 10);
-            }
-
-            for (final x in all) {
-              dates.update(date(x), (v) => v + 1, ifAbsent: () => 1);
-            }
-            final rows = all.where(
-              (x) => selected == null || date(x) == day(selected!),
-            );
-            return page([
-              MonthView(selected, dates, (d) => setState(() => selected = d)),
-              heading(
-                c,
-                events ? '日程安排' : '待办清单',
-                TonalButton(
-                  label: '新增',
-                  glyph: plusIcon,
-                  onPressed: () async {
-                    if (await planForm(
+            final mode = events;
+            final currentDay = selected;
+            final label = mode ? '日程' : '待办';
+            final glyph = mode ? calendarIcon : Glyphs.check;
+            final records = [
+              for (final row in data)
+                if (widget.caseId == null || widget.caseId == row['caseId'])
+                  _PlanRecord(row, mode),
+            ]..sort(_PlanRecord.compare);
+            final rows = currentDay == null
+                ? records
+                : records
+                      .where((record) => record.includes(currentDay))
+                      .toList();
+            return Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 596),
+                child: page([
+                  MonthView(
+                    month: month,
+                    selected: currentDay,
+                    marker: glyph,
+                    countOn: (date) =>
+                        records.where((record) => record.includes(date)).length,
+                    onDateChanged: (date) => setState(() => selected = date),
+                    onMonthChanged: changeMonth,
+                  ),
+                  heading(
+                    c,
+                    currentDay == null
+                        ? '全部$label'
+                        : '${currentDay.month} 月 ${currentDay.day} 日 · $label',
+                    TonalButton(
+                      label: '新增$label',
+                      glyph: plusIcon,
+                      onPressed: () async {
+                        if (await planForm(
+                          c,
+                          widget.api,
+                          mode,
+                          selectedDay: currentDay,
+                          caseId: widget.caseId,
+                        )) {
+                          reload();
+                        }
+                      },
+                    ),
+                  ),
+                  muted(c, '共 ${rows.length} 项'),
+                  gap,
+                  if (rows.isEmpty)
+                    panel(
+                      c,
+                      muted(c, currentDay == null ? '暂无$label' : '这一天没有$label'),
+                    ),
+                  for (final record in rows)
+                    planTile(
                       c,
                       widget.api,
-                      events,
-                      selectedDay: selected,
-                      caseId: widget.caseId,
-                    )) {
-                      reload();
-                    }
-                  },
-                ),
+                      record.row,
+                      mode,
+                      reload,
+                      selectedDay: currentDay,
+                    ),
+                ]),
               ),
-              if (rows.isEmpty) muted(c, '暂无记录'),
-              for (final x in rows) planTile(c, widget.api, x, events, reload),
-            ]);
+            );
           },
           key: ValueKey(events),
         ),
       ),
     ],
   );
+}
+
+class _PlanRecord {
+  _PlanRecord(this.row, bool event)
+    : start = DateTime.tryParse(
+        '${event ? row['startsAt'] ?? row['dueDate'] : row['dueAt']}',
+      )?.toLocal(),
+      end = event ? DateTime.tryParse('${row['endsAt']}')?.toLocal() : null;
+
+  final Json row;
+  final DateTime? start, end;
+
+  static int compare(_PlanRecord a, _PlanRecord b) {
+    final first = a.start, second = b.start;
+    if (first == null) return second == null ? 0 : 1;
+    return second == null ? -1 : first.compareTo(second);
+  }
+
+  bool includes(DateTime date) {
+    final startsAt = start;
+    final tomorrow = DateTime(date.year, date.month, date.day + 1);
+    if (startsAt == null || !startsAt.isBefore(tomorrow)) return false;
+    // An event ending at midnight does not occupy the following day.
+    return !startsAt.isBefore(date) || end?.isAfter(date) == true;
+  }
 }
 
 class Library extends StatelessWidget {

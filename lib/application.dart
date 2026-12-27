@@ -2,7 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart'
-    show Clipboard, ClipboardData, MissingPluginException, TextInputAction;
+    show
+        Clipboard,
+        ClipboardData,
+        MethodChannel,
+        MissingPluginException,
+        TextInputAction;
 
 import 'dart:io';
 import 'dart:math' as math;
@@ -10,6 +15,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -17,7 +23,8 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:image_picker/image_picker.dart' show ImagePicker, ImageSource;
 import 'package:markdown/markdown.dart' as md;
-import 'package:flutter/gestures.dart' show TapGestureRecognizer;
+import 'package:flutter/gestures.dart'
+    show DragStartBehavior, TapGestureRecognizer;
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -54,7 +61,6 @@ class JurionaApp extends StatefulWidget {
 }
 
 class _AppState extends State<JurionaApp> {
-  final ocrJobs = <String, String>{};
   Json? user;
   bool loading = true;
   String? warning;
@@ -66,7 +72,6 @@ class _AppState extends State<JurionaApp> {
     widget.api.onExpired = () {
       if (mounted) {
         setState(() {
-          ocrJobs.clear();
           session++;
           user = null;
           warning = null;

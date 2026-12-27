@@ -214,7 +214,7 @@ void main() {
     expect(field.widget.controller.text, '工作草稿');
   });
 
-  testWidgets('只有手机 AI 页隐藏底栏并可左右滑出，返回时保留草稿', (t) async {
+  testWidgets('手机 AI 页隐藏底栏，滑出再滑回时保留草稿', (t) async {
     await _start(t);
     final dock = find.byType(NavigationDock);
     final welcome = find.text('你好，律师');
@@ -227,10 +227,6 @@ void main() {
     expect(find.byType(Cases), findsOneWidget);
 
     await t.drag(find.byType(Cases), const Offset(-120, 0));
-    await t.pumpAndSettle();
-    expect(t.widget<NavigationDock>(dock).selectedIndex, 1);
-
-    t.widget<NavigationDock>(dock).onSelected(2);
     await t.pumpAndSettle();
     expect(dock, findsNothing);
     expect(find.text('保留这条草稿'), findsOneWidget);
