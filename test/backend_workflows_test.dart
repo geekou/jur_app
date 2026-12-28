@@ -322,6 +322,7 @@ void main() {
     final text = find.text('法规原版正文');
     await _settlePreview(t, () => text.evaluate().isNotEmpty);
     expect(text, findsOneWidget);
+    await t.pumpAndSettle();
     await t.tap(find.byTooltip('返回'));
     await t.pumpAndSettle();
   });
@@ -340,6 +341,7 @@ void main() {
     await _settlePreview(t, ready);
     expect(t.widget<PdfViewer>(viewer).controller?.pageCount, 1);
     expect(t.takeException(), isNull);
+    await t.pumpAndSettle();
     await t.tap(find.byTooltip('返回'));
     await t.pumpAndSettle();
   });
