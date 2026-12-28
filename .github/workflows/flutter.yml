@@ -28,8 +28,9 @@ jobs:
           from pathlib import Path
 
           log = Path('flutter-test.log').read_text(errors='replace')
+          problems = re.findall(r'══╡ EXCEPTION[^\n]*\n(.*?)(?=\nWhen the exception|\n[═]{10,})', log, re.S)
           failed = [line for line in log.splitlines() if line.rstrip().endswith('[E]')]
-          details = '\n'.join(failed) or log[-2400:]
+          details = '\n'.join(failed + problems) or log[-2400:]
           details = details[:3500].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
           print(f'::error title=Flutter test failures::{details}')
           PY

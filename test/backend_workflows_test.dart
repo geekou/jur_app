@@ -3,14 +3,53 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:juriona/application.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:pdfrx/pdfrx.dart' show PdfViewer;
 import 'package:prism_ui/prism_ui.dart';
 
 import 'app_test.dart' show Stub;
+
+class _PreviewDirectories extends PathProviderPlatform {
+  _PreviewDirectories(this.path);
+  final String path;
+
+  @override
+  Future<String?> getTemporaryPath() async => path;
+}
+
+void _usePreviewDirectory() {
+  final root = Directory.systemTemp.createTempSync('juriona-test-preview-');
+  final previous = PathProviderPlatform.instance;
+  PathProviderPlatform.instance = _PreviewDirectories(root.path);
+  addTearDown(() {
+    PathProviderPlatform.instance = previous;
+    root.deleteSync(recursive: true);
+  });
+}
+
+Future<void> _settlePreview(WidgetTester t, bool Function() ready) async {
+  final watch = Stopwatch()..start();
+  while (!ready() &&
+      find.text('无法预览').evaluate().isEmpty &&
+      watch.elapsed < const Duration(seconds: 15)) {
+    await t.pump(const Duration(milliseconds: 40));
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+  }
+  expect(
+    ready(),
+    isTrue,
+    reason: t
+        .widgetList<Text>(find.byType(Text))
+        .map((text) => text.data)
+        .whereType<String>()
+        .join(' · '),
+  );
+}
 
 class _WorkflowApi extends Stub {
   _WorkflowApi({this.originalFormat = 'docx'});
@@ -268,12 +307,7 @@ void main() {
   });
 
   testWidgets('法规目录分页并在应用内预览受保护的 DOCX 原版', (t) async {
-    final root = Directory.systemTemp.createTempSync('juriona-test-preview-');
-    addTearDown(() => root.deleteSync(recursive: true));
-    const channel = MethodChannel('plugins.flutter.io/path_provider');
-    final messenger = t.binding.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(channel, (_) async => root.path);
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    _usePreviewDirectory();
     final api = _WorkflowApi();
     await _start(t, api);
     await _sidebar(t, 7);
@@ -286,24 +320,14 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('预览原版 DOCX'));
     final text = find.text('法规原版正文');
-    for (var i = 0; i < 60 && text.evaluate().isEmpty; i++) {
-      await t.pump(const Duration(milliseconds: 40));
-      await t.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 15)),
-      );
-    }
+    await _settlePreview(t, () => text.evaluate().isNotEmpty);
     expect(text, findsOneWidget);
     await t.tap(find.byTooltip('返回'));
     await t.pumpAndSettle();
   });
 
   testWidgets('法规原版 PDF 可在应用内渲染', (t) async {
-    final root = Directory.systemTemp.createTempSync('juriona-test-pdf-');
-    addTearDown(() => root.deleteSync(recursive: true));
-    const channel = MethodChannel('plugins.flutter.io/path_provider');
-    final messenger = t.binding.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(channel, (_) async => root.path);
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    _usePreviewDirectory();
     await _start(t, _WorkflowApi(originalFormat: 'pdf'));
     await _sidebar(t, 7);
     await t.tap(find.text('测试法规'));
@@ -313,13 +337,7 @@ void main() {
     bool ready() =>
         viewer.evaluate().isNotEmpty &&
         t.widget<PdfViewer>(viewer).controller?.isReady == true;
-    for (var i = 0; i < 100 && !ready(); i++) {
-      await t.pump(const Duration(milliseconds: 40));
-      await t.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-    }
-    expect(ready(), isTrue);
+    await _settlePreview(t, ready);
     expect(t.widget<PdfViewer>(viewer).controller?.pageCount, 1);
     expect(t.takeException(), isNull);
     await t.tap(find.byTooltip('返回'));
