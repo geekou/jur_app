@@ -1,5 +1,19 @@
 part of '../application.dart';
 
+const _clientFields = [
+  Field('name', '客户名称', required: true),
+  Field(
+    'clientType',
+    '客户类型',
+    initial: 'individual',
+    choices: {'individual': '个人', 'company': '企业', 'other': '其他'},
+  ),
+  Field('phone', '电话'),
+  Field('email', '联系邮箱'),
+  Field('address', '地址'),
+  Field('notes', '备注', lines: 4),
+];
+
 Future<bool> clientForm(
   BuildContext c,
   JurionaApi api, {
@@ -7,20 +21,8 @@ Future<bool> clientForm(
   bool bottomSheet = false,
 }) => edit(
   c,
-  x == null ? '新建客户' : '客户档案',
-  const [
-    Field('name', '客户名称', required: true),
-    Field(
-      'clientType',
-      '客户类型',
-      initial: 'individual',
-      choices: {'individual': '个人', 'company': '企业', 'other': '其他'},
-    ),
-    Field('phone', '电话'),
-    Field('email', '联系邮箱'),
-    Field('address', '地址'),
-    Field('notes', '备注', lines: 4),
-  ],
+  x == null ? '新建客户' : '编辑客户',
+  _clientFields,
   (b) async {
     await api.request(
       x == null ? 'POST' : 'PATCH',
@@ -38,13 +40,7 @@ class Clients extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Lookup(
     '搜索客户、电话或邮箱',
-    (q) => Remote(() => api.items('/clients'), (c, data, reload) {
-      final rows = data.where(
-        (x) =>
-            join([x['name'], x['phone'], x['email']])
-                .toLowerCase()
-                .contains(q.toLowerCase()),
-      );
+    (q) => Remote(() => api.items('/clients', {'q': q}), (c, rows, reload) {
       return page([
         heading(
           c,
@@ -66,10 +62,71 @@ class Clients extends StatelessWidget {
             glyph: personIcon,
             sub: join([x['phone'], x['email']]),
             tap: () async {
-              if (await clientForm(c, api, x: x)) {
-                reload();
-              }
+              await showPage(c, '客户详情', ClientDetail(api, x['id']));
+              reload();
             },
+          ),
+      ]);
+    }),
+  );
+}
+
+class ClientDetail extends StatelessWidget {
+  const ClientDetail(this.api, this.id, {super.key});
+  final JurionaApi api;
+  final String id;
+
+  @override
+  Widget build(BuildContext context) => Remote(
+    () => api.get('/clients/$id'),
+    (c, row, reload) => Remote(() => api.get('/clients/$id/cases'), (
+      ctx,
+      data,
+      _,
+    ) {
+      final rows = _jsonRows(data['items']);
+      return page([
+        panel(
+          c,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              heading(
+                c,
+                row['name'],
+                TonalButton(
+                  label: '编辑客户',
+                  onPressed: () async {
+                    if (await clientForm(c, api, x: row)) reload();
+                  },
+                ),
+              ),
+              for (final field in _clientFields.skip(1))
+                if (row[field.id] case final String value when value.isNotEmpty)
+                  SelectableText(
+                    '${field.label}：${field.choices?[value] ?? value}',
+                  ),
+            ],
+          ),
+        ),
+        gap,
+        heading(ctx, '关联案件 · ${data['total'] ?? rows.length} 件'),
+        if (rows.isEmpty) muted(ctx, '暂无关联案件'),
+        for (final item in rows)
+          tile(
+            ctx,
+            item['title'],
+            glyph: caseIcon,
+            sub: join([
+              if (item['isEngagementClient'] == true) '委托客户',
+              for (final role in (item['partyRoles'] as List? ?? const []))
+                _partyRoles[role] ?? role,
+              item['caseNumber'],
+              item['courtCaseNumber'],
+              item['cause'],
+              _caseStatus(item['status']),
+            ]),
+            tap: () => showPage(ctx, '案件详情', CaseDetail(api, item['id'])),
           ),
       ]);
     }),
@@ -314,13 +371,10 @@ class Library extends StatelessWidget {
   final String? casePath;
   @override
   Widget build(BuildContext context) {
-    final news = kind == 'news', laws = kind == 'laws';
+    if (kind == 'laws') return _LawCatalog(api, casePath: casePath);
+    final news = kind == 'news';
     return Lookup(
-      news
-          ? '筛选资讯'
-          : laws
-          ? '搜索法律法规'
-          : '搜索文书模板',
+      news ? '筛选资讯' : '搜索文书模板',
       (q) => Remote(() => api.items('/$kind', news ? null : {'q': q}), (
         c,
         data,
@@ -345,18 +399,7 @@ class Library extends StatelessWidget {
                 timeOf(x['publishedAt']),
               ]),
               tap: () {
-                if (casePath != null) {
-                  guard(c, () async {
-                    if (await confirm(c, '关联到案件', x['title'])) {
-                      await api.post(casePath!, {'legalDocumentId': x['id']});
-                      if (c.mounted) {
-                        Navigator.pop(c);
-                      }
-                    }
-                  });
-                } else if (laws) {
-                  readLaw(c, api, x['id']);
-                } else if (news) {
+                if (news) {
                   showPage(
                     c,
                     '法律资讯',
@@ -408,48 +451,77 @@ Widget source(BuildContext c, dynamic s) {
   );
 }
 
-void readLaw(BuildContext c, JurionaApi api, String id) => showPage(
-  c,
-  '法规详情',
-  Remote(
-    () => api.get('/laws/$id'),
-    (ctx, d, _) => page([
-      heading(ctx, d['title']),
-      muted(
-        ctx,
-        join([d['issuingAuthority'], d['documentNumber'], d['validityStatus']]),
-      ),
-      source(ctx, d['sourceUrl']),
-      SelectableText(d['summary'] ?? ''),
-      for (final a in d['articles'] ?? []) ...[
-        heading(ctx, join([a['articleNumber'], a['heading']])),
-        SelectableText(a['content'] ?? ''),
-      ],
-    ]),
-  ),
-);
-
-class Finance extends StatelessWidget {
+class Finance extends StatefulWidget {
   const Finance(this.api, {super.key});
   final JurionaApi api;
   @override
+  State<Finance> createState() => _FinanceState();
+}
+
+class _FinanceState extends State<Finance> {
+  JurionaApi get api => widget.api;
+  final now = DateTime.now().toUtc();
+  late Json filters = {
+    'from': day(DateTime.utc(now.year, now.month)),
+    'to': day(now),
+    'currency': 'CNY',
+  };
+  int revision = 0;
+
+  @override
   Widget build(BuildContext context) => Remote(
     () => (
-      api.get('/finance/summary'),
-      api.items('/financial-entries'),
-      api.items('/bills'),
+      api.get('/finance/summary', filters),
+      api.items('/financial-entries', filters),
     ).wait,
     (c, data, reload) {
       Future<void> entry([Json? x]) async {
-        if (await financialEntryForm(c, api, x: x)) {
+        if (await financialEntryForm(
+          c,
+          api,
+          x: x,
+          currency: filters['currency'],
+        )) {
           reload();
         }
       }
 
       final s = data.$1;
       return page([
-        heading(c, '收支概览 · CNY'),
-        muted(c, '${s['from']} 至 ${s['to']} · UTC'),
+        heading(
+          c,
+          '收支概览 · ${s['currency'] ?? filters['currency']}',
+          TonalButton(
+            label: '筛选',
+            onPressed: () => edit(
+              c,
+              '收支筛选',
+              const [
+                Field('from', '开始日期', date: true, required: true),
+                Field('to', '结束日期', date: true, required: true),
+                Field('currency', '币种代码', required: true, hint: '如 CNY、USD'),
+              ],
+              (body) async {
+                if ((body['from'] as String).compareTo(body['to']) > 0) {
+                  throw const Failure('开始日期不能晚于结束日期');
+                }
+                body['currency'] = _currencyCode(body['currency']);
+                if (mounted) {
+                  setState(() {
+                    filters = body;
+                    revision++;
+                  });
+                }
+              },
+              initial: filters,
+              submit: '应用筛选',
+            ),
+          ),
+        ),
+        muted(
+          c,
+          '${s['from'] ?? filters['from']} 至 ${s['to'] ?? filters['to']}',
+        ),
         gap,
         panel(
           c,
@@ -458,55 +530,30 @@ class Finance extends StatelessWidget {
             style: AppTextStyle.headline.of(c),
           ),
         ),
-        heading(
-          c,
-          '账单',
-          TonalButton(
-            label: '新建账单',
-            onPressed: () async {
-              if (await edit(
-                c,
-                '新建账单',
-                const [
-                  Field('billNumber', '账单编号', required: true),
-                  Field('dueOn', '到期日', date: true),
-                  Field('notes', '备注'),
-                ],
-                (b) async {
-                  await api.post('/bills', b);
-                },
-              )) {
-                reload();
-              }
-            },
-          ),
-        ),
-        if (data.$3.isEmpty) muted(c, '暂无账单'),
-        for (final x in data.$3)
-          tile(
-            c,
-            x['billNumber'],
-            sub: '未收 ${x['outstandingAmount']} ${x['currency']}',
-            tap: () async {
-              await showPage(c, '账单明细', Bill(api, x['id']));
-              reload();
-            },
-          ),
         heading(c, '流水', TonalButton(label: '记一笔', onPressed: entry)),
         if (data.$2.isEmpty) muted(c, '暂无流水'),
         for (final x in data.$2)
           tile(
             c,
-            x['category'],
+            x['category'] == 'general' ? '一般流水' : x['category'],
             sub: join([x['occurredOn'], x['description']]),
             end: Text(
-              '${x['entryType'] == 'income' ? '+' : '−'}${x['amount']}',
+              '${x['entryType'] == 'income' ? '+' : '−'}${x['amount']} ${x['currency'] ?? filters['currency']}',
             ),
             tap: () => entry(x),
           ),
       ]);
     },
+    key: ValueKey(revision),
   );
+}
+
+String _currencyCode(String value) {
+  final code = value.trim().toUpperCase();
+  if (!RegExp(r'^[A-Z]{3}$').hasMatch(code)) {
+    throw const Failure('请输入三位币种代码，如 CNY');
+  }
+  return code;
 }
 
 Future<bool> financialEntryForm(
@@ -514,6 +561,7 @@ Future<bool> financialEntryForm(
   JurionaApi api, {
   Json? x,
   bool bottomSheet = false,
+  String currency = 'CNY',
 }) => edit(
   c,
   bottomSheet ? '新建流水' : '收支流水',
@@ -525,6 +573,7 @@ Future<bool> financialEntryForm(
       initial: 'income',
     ),
     const Field('amount', '金额', required: true),
+    Field('currency', '币种代码', required: true, initial: currency),
     Field(
       'occurredOn',
       '交易日期',
@@ -536,6 +585,7 @@ Future<bool> financialEntryForm(
     const Field('description', '说明'),
   ],
   (b) async {
+    b['currency'] = _currencyCode(b['currency']);
     await api.request(
       x == null ? 'POST' : 'PATCH',
       x == null ? '/financial-entries' : '/financial-entries/${x['id']}',
@@ -545,140 +595,3 @@ Future<bool> financialEntryForm(
   bottomSheet: bottomSheet,
   initial: x ?? {},
 );
-
-class Bill extends StatelessWidget {
-  const Bill(this.api, this.id, {super.key});
-  final JurionaApi api;
-  final String id;
-  @override
-  Widget build(BuildContext context) {
-    final path = '/bills/$id';
-    return Remote(
-      () => (
-        api.get(path),
-        api.items('$path/items'),
-        api.items('$path/payments'),
-      ).wait,
-      (c, data, reload) {
-        final b = data.$1;
-        return page([
-          heading(c, b['billNumber']),
-          Text(
-            '合计 ${b['totalAmount']}   已收 ${b['paidAmount']}   未收 ${b['outstandingAmount']}',
-          ),
-          gap,
-          if (b['status'] == 'draft')
-            TonalButton(
-              label: '确认出账',
-              onPressed: () => guard(c, () async {
-                await api.request('PATCH', path, data: {'status': 'issued'});
-                reload();
-              }),
-            ),
-          for (final pay in [false, true]) ...[
-            heading(
-              c,
-              pay ? '付款记录' : '账单条目',
-              TonalButton(
-                label: pay ? '登记收款' : '添加条目',
-                onPressed: () async {
-                  if (await edit(
-                    c,
-                    pay ? '登记收款' : '添加条目',
-                    pay
-                        ? [
-                            const Field('amount', '付款金额', required: true),
-                            Field(
-                              'paidOn',
-                              '付款日期',
-                              date: true,
-                              initial: day(DateTime.now()),
-                              required: true,
-                            ),
-                            const Field('note', '备注'),
-                          ]
-                        : const [
-                            Field('description', '项目说明', required: true),
-                            Field(
-                              'quantity',
-                              '数量',
-                              initial: '1',
-                              required: true,
-                            ),
-                            Field('unitAmount', '单价', required: true),
-                          ],
-                    (v) async {
-                      await api.post('$path/${pay ? 'payments' : 'items'}', v);
-                    },
-                  )) {
-                    reload();
-                  }
-                },
-              ),
-            ),
-            for (final x in pay ? data.$3 : data.$2)
-              tile(
-                c,
-                x['description'] ?? x['paidOn'],
-                sub: join([
-                  if (!pay) "${x['quantity']} × ${x['unitAmount']}",
-                  x['note'],
-                  "${x['amount']} ${b['currency']}",
-                ]),
-                tap: pay || b['status'] == 'void'
-                    ? null
-                    : () async {
-                        if (await edit(
-                          c,
-                          '编辑条目',
-                          const [
-                            Field('description', '说明', required: true),
-                            Field('quantity', '数量', required: true),
-                            Field('unitAmount', '单价', required: true),
-                          ],
-                          (v) async {
-                            await api.request(
-                              'PATCH',
-                              '$path/items/${x['id']}',
-                              data: v,
-                            );
-                          },
-                          initial: x,
-                        )) {
-                          reload();
-                        }
-                      },
-                end: b['status'] == 'void'
-                    ? const SizedBox.shrink()
-                    : TextButton(
-                        onPressed: () => guard(c, () async {
-                          if (!await confirm(
-                                c,
-                                pay ? '撤销付款记录？' : '删除账单条目？',
-                                join([
-                                  x['description'] ?? x['paidOn'],
-                                  x['amount'],
-                                  b['currency'],
-                                  if (pay) '仅撤销记录，不执行退款',
-                                ]),
-                                action: pay ? '撤销' : '删除',
-                                danger: true,
-                              ) ||
-                              !c.mounted) {
-                            return;
-                          }
-                          await api.request(
-                            'DELETE',
-                            "$path/${pay ? 'payments' : 'items'}/${x['id']}",
-                          );
-                          reload();
-                        }),
-                        child: Text(pay ? '撤销' : '删除'),
-                      ),
-              ),
-          ],
-        ]);
-      },
-    );
-  }
-}

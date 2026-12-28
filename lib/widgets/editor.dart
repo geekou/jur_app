@@ -28,12 +28,16 @@ class Field {
     this.initial = '',
     this.date = false,
     this.instant = false,
+    this.section,
+    this.suggestions = const {},
   });
   final String id, label, initial;
   final bool required, secret, date, instant;
   final int lines;
   final Map<String, String>? choices;
   final String? hint;
+  final String? section;
+  final Map<String, String> suggestions;
 }
 
 Widget input(
@@ -82,8 +86,9 @@ Future<bool> edit(
   String? note,
   String submit = '保存',
   bool bottomSheet = false,
+  WidgetBuilder? extra,
 }) async {
-  final editor = Editor(fields, save, initial, note, submit);
+  final editor = Editor(fields, save, initial, note, submit, extra: extra);
   if (!bottomSheet) return await showPage<bool>(c, title, editor) ?? false;
 
   // Use the bottom presentation on desktop too; showFormSheet centers it there.
@@ -135,12 +140,14 @@ class Editor extends StatefulWidget {
     this.note,
     this.submit, {
     super.key,
+    this.extra,
   });
   final List<Field> fields;
   final Future<void> Function(Json) save;
   final Json initial;
   final String? note;
   final String submit;
+  final WidgetBuilder? extra;
   @override
   State<Editor> createState() => _EditorState();
 }
@@ -237,7 +244,8 @@ class _EditorState extends State<Editor> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (widget.note != null) ...[muted(context, widget.note!), gap],
-                for (final f in widget.fields)
+                for (final f in widget.fields) ...[
+                  if (f.section case final section?) heading(context, section),
                   if (f.choices == null)
                     input(context, f, values[f.id]!, enabled: !busy)
                   else ...[
@@ -269,6 +277,29 @@ class _EditorState extends State<Editor> {
                     ),
                     gap,
                   ],
+                  if (f.suggestions.isNotEmpty) ...[
+                    PopupAnchor(
+                      targetBuilder: (open) => TonalButton(
+                        label: '选择常用${f.label}',
+                        onPressed: busy ? null : open,
+                      ),
+                      popupBuilder: (_) => PopupMenu(
+                        items: [
+                          for (final item in f.suggestions.entries)
+                            PopupMenuItem(
+                              label: item.value,
+                              onPressed: () => values[f.id]!.text = item.key,
+                            ),
+                        ],
+                      ),
+                    ),
+                    gap,
+                  ],
+                ],
+                if (widget.extra case final extra?) ...[
+                  AbsorbPointer(absorbing: busy, child: extra(context)),
+                  gap,
+                ],
                 if (error != null) ...[
                   Text(
                     error!,

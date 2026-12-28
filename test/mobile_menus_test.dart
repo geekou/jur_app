@@ -233,7 +233,7 @@ void main() {
     expect(t.widget<Library>(find.byType(Library)).kind, 'news');
     await openMenu(t);
     expect(
-      t.widget<PopupMenu>(find.byType(PopupMenu)).items.last.checked,
+      t.widget<PopupMenu>(find.byType(PopupMenu)).items[1].checked,
       isTrue,
     );
     await t.tap(item('法规导航'));

@@ -224,6 +224,13 @@ class Settings extends StatelessWidget {
             }
           },
         ),
+      if (apiUser(c)['isAdmin'] == true)
+        tile(
+          c,
+          '管理员设置',
+          glyph: settingsIcon,
+          tap: () => showPage(c, '管理员设置', _AdminSettings(api)),
+        ),
       gap,
       OutlinedButton(
         onPressed: () => guard(c, () async {

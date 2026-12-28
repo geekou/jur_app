@@ -27,6 +27,7 @@ class Home extends StatelessWidget {
             (b['dueAt'] ?? 'z').toString(),
           ),
         );
+      final hearings = _jsonRows(data.$1['upcomingHearings']);
       final stats = [
         ('在办案件', 'activeCases', 0, false),
         ('待办事项', 'pendingTasks', 2, false),
@@ -108,6 +109,24 @@ class Home extends StatelessWidget {
         ),
         if (events.isEmpty) muted(c, '今天没有待处理日程'),
         for (final x in events) planTile(c, api, x, true, reload),
+        heading(c, '近期开庭 · 未来 7 天'),
+        if (hearings.isEmpty) muted(c, '未来 7 天没有开庭安排'),
+        for (final hearing in hearings)
+          tile(
+            c,
+            hearing['title'],
+            glyph: calendarIcon,
+            sub: join([
+              timeOf(hearing['hearingAt']),
+              hearing['courtName'],
+              hearing['courtDivision'],
+              hearing['courtCaseNumber'],
+            ]),
+            tap: () async {
+              await showPage(c, '案件详情', CaseDetail(api, hearing['caseId']));
+              reload();
+            },
+          ),
         heading(c, '临期待办'),
         if (tasks.isEmpty) muted(c, '暂无待办'),
         for (final x in tasks.take(4)) planTile(c, api, x, false, reload),

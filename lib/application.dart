@@ -14,7 +14,9 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:archive/archive.dart' as zip;
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -27,6 +29,11 @@ import 'package:flutter/gestures.dart'
     show DragStartBehavior, TapGestureRecognizer;
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:media_kit/media_kit.dart' as media;
+import 'package:media_kit_video/media_kit_video.dart' as media_video;
+import 'package:material_ui/material_ui.dart' as material;
+import 'package:pdfrx/pdfrx.dart' as pdf;
+import 'package:xml/xml.dart' as xml;
 
 import 'models/conversations.dart';
 import 'core/api.dart';
@@ -40,8 +47,13 @@ part 'pages/auth.dart';
 part 'pages/shell.dart';
 part 'views/home.dart';
 part 'features/cases.dart';
+part 'features/case_intake.dart';
+part 'features/navigation.dart';
+part 'features/legal.dart';
+part 'widgets/file_preview.dart';
 part 'views/office.dart';
 part 'pages/profile.dart';
+part 'pages/admin_settings.dart';
 part 'features/mail.dart';
 part 'features/ai.dart';
 part 'features/ai_mobile.dart';

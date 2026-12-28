@@ -1,32 +1,5 @@
 part of '../application.dart';
 
-Future<bool> caseForm(
-  BuildContext c,
-  JurionaApi api, {
-  Json? x,
-  bool bottomSheet = false,
-}) => edit(
-  c,
-  x == null ? '新建案件' : '编辑案件',
-  [
-    const Field('title', '案件名称', required: true),
-    const Field('cause', '案由'),
-    const Field('businessType', '业务类型', choices: kinds, initial: 'litigation'),
-    const Field('stage', '阶段', choices: stages, initial: 'intake'),
-    const Field('courtName', '法院'),
-    if (x == null || x.containsKey('privateNotes'))
-      const Field('privateNotes', '私人备注', lines: 4),
-  ],
-  (b) async {
-    await api.request(
-      x == null ? 'POST' : 'PATCH',
-      x == null ? '/cases' : '/cases/${x['id']}',
-      data: b,
-    );
-  },
-  bottomSheet: bottomSheet,
-  initial: x ?? {},
-);
 Widget caseTile(
   BuildContext c,
   Json x,
@@ -35,12 +8,24 @@ Widget caseTile(
 }) => tile(
   c,
   x['title'],
-  sub: join([x['cause'], x['courtName'], stages[x['stage']]]),
+  sub: join([
+    x['caseNumber'],
+    x['courtCaseNumber'],
+    x['cause'],
+    x['courtName'],
+    stages[x['stage']],
+  ]),
   glyph: caseIcon,
   tap: tap,
   selected: selected,
-  end: muted(c, x['status'] == 'closed' ? '已结案' : '在办'),
+  end: muted(c, _caseStatus(x['status'])),
 );
+
+String _caseStatus(Object? status) => switch (status) {
+  'closed' => '已结案',
+  'archived' => '已归档',
+  _ => '在办',
+};
 
 class Cases extends StatefulWidget {
   const Cases(this.api, {super.key});
@@ -61,9 +46,18 @@ class _CasesState extends State<Cases> {
 
   @override
   Widget build(BuildContext context) => Lookup(
-    '搜索案件名称或案由',
+    '搜索案件名称、案由或案号',
     (q) => Column(
       children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+          child: tile(
+            context,
+            '案件统计',
+            glyph: calendarIcon,
+            tap: () => showPage(context, '案件统计', _CaseStatistics(widget.api)),
+          ),
+        ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
           child: Row(
@@ -175,17 +169,12 @@ class CaseDetail extends StatelessWidget {
           join([
             kinds[x['businessType']],
             stages[x['stage']],
-            x['status'] == 'closed' ? '已结案' : '在办',
+            _caseStatus(x['status']),
             owner ? '本人主办' : '协作案件',
           ]),
         ),
         gap,
-        panel(
-          c,
-          SelectableText(
-            '案由：${x['cause'] ?? ''}\n法院：${x['courtName'] ?? ''}${owner ? '\n私人备注：${x['privateNotes'] ?? ''}' : ''}',
-          ),
-        ),
+        ..._caseDetails(c, x, owner),
         gap,
         if (owner)
           Wrap(
@@ -263,16 +252,31 @@ class CaseRecords extends StatelessWidget {
           reload();
           return;
         }
+        if (kind == 'parties') {
+          final draft = await _partyDraft(
+            c,
+            api,
+            _partyRoles,
+            row: row,
+            submit: (body) async {
+              await api.request(
+                row == null ? 'POST' : 'PATCH',
+                row == null ? path : '$path/${row['id']}',
+                data: body,
+              );
+            },
+          );
+          if (draft != null && c.mounted) {
+            reload();
+          }
+          return;
+        }
         final fields = switch (kind) {
           'matters' => const [
             Field('title', '事项名称', required: true),
             Field('matterType', '类型', choices: kinds, initial: 'other'),
             Field('dueDate', '截止日期', date: true),
             Field('status', '进度', choices: statuses, initial: 'pending'),
-          ],
-          'parties' => const [
-            Field('name', '姓名或名称', required: true),
-            Field('partyRole', '诉讼地位', required: true),
           ],
           _ => const [
             Field('email', '协作者登录邮箱', required: true),
@@ -339,12 +343,12 @@ class CaseRecords extends StatelessWidget {
               c,
               x['name'] ?? x['title'],
               sub: join([
-                x['partyRole'],
+                _partyRoles[x['partyRole']] ?? x['partyRole'],
                 statuses[x['status']],
                 x['dueDate'],
                 x['transcript'],
               ]),
-              tap: owner ? () => modify(x) : null,
+              tap: owner ? () => guard(c, () => modify(x)) : null,
             ),
           },
       ]);
@@ -563,12 +567,22 @@ Widget documentTile(
             ),
             gap,
             if (canRead) ...[
-              if (previewType(v) != null)
+              if (_previewKind('${v['filename']}', '${v['contentType']}') !=
+                  null)
                 tile(
                   ctx,
                   '在线预览',
                   glyph: Glyphs.eye,
-                  tap: () => showPage(ctx, title, Preview(api, x)),
+                  tap: () => showPage(
+                    ctx,
+                    title,
+                    _FilePreview(
+                      api,
+                      '/documents/${x['id']}/content',
+                      '${v['filename']}',
+                      mime: '${v['contentType']}',
+                    ),
+                  ),
                 ),
               CommitButton('下载到本机', () => _downloadDocument(ctx, api, x, v)),
             ] else
@@ -747,15 +761,39 @@ Future<void> _downloadDocument(
       !name.toLowerCase().endsWith(extension.toLowerCase())) {
     name += extension;
   }
+  await _saveRemoteFile(
+    c,
+    api,
+    '/documents/${doc['id']}/content',
+    name,
+    version['contentType'] ?? 'application/octet-stream',
+  );
+}
+
+Future<void> _saveRemoteFile(
+  BuildContext c,
+  JurionaApi api,
+  String path,
+  String suggestedName,
+  String mime,
+) async {
+  var name = String.fromCharCodes(suggestedName.runes.take(60))
+      .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), '_')
+      .trim()
+      .replaceFirst(RegExp(r'[. ]+$'), '');
+  final extension = RegExp(r'\.[A-Za-z0-9]{1,16}$')
+      .firstMatch(suggestedName)?[0];
+  if (name.isEmpty) name = '材料';
+  if (extension != null &&
+      !name.toLowerCase().endsWith(extension.toLowerCase())) {
+    name += extension;
+  }
   final mobile = Platform.isAndroid || Platform.isIOS;
   final location = mobile ? null : await getSaveLocation(suggestedName: name);
   if ((!mobile && location == null) || !c.mounted) return;
 
-  final bytes = await api.request(
-    'GET',
-    '/documents/${doc['id']}/content',
-    type: ResponseType.bytes,
-  ) as Uint8List;
+  final bytes =
+      await api.request('GET', path, type: ResponseType.bytes) as Uint8List;
   if (!c.mounted) return;
   if (mobile) {
     final cache = await getTemporaryDirectory();
@@ -767,7 +805,7 @@ Future<void> _downloadDocument(
           .invokeMethod<bool>('save', {
             'path': file.path,
             'name': name,
-            'mimeType': version['contentType'] ?? 'application/octet-stream',
+            'mimeType': mime,
           });
       if (saved != true || !c.mounted) return;
     } finally {
@@ -781,48 +819,4 @@ Future<void> _downloadDocument(
     await XFile.fromData(bytes).saveTo(location!.path);
   }
   if (c.mounted) await notify(c, '已保存到本机');
-}
-
-String? previewType(Json v) {
-  final ext = v['filename'].toString().toLowerCase().split('.').last;
-  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'].contains(ext)) {
-    return 'image';
-  }
-  if (['txt', 'md', 'csv', 'json', 'log'].contains(ext)) return 'text';
-  return null;
-}
-
-class Preview extends StatelessWidget {
-  const Preview(this.api, this.document, {super.key});
-  final JurionaApi api;
-  final Json document;
-  @override
-  Widget build(BuildContext context) {
-    final v = document['latestVersion'] as Json;
-    return Remote(
-      () async {
-        if (v['scanStatus'] != 'passed' ||
-            (v['byteSize'] ?? 0) > 12 * 1024 * 1024) {
-          throw const Failure('仅支持预览扫描通过且不超过 12 MiB 的文件');
-        }
-        return await api.request(
-          'GET',
-          '/documents/${document['id']}/content',
-          type: ResponseType.bytes,
-        ) as Uint8List;
-      },
-      (c, bytes, _) => previewType(v) == 'image'
-          ? InteractiveViewer(
-              maxScale: 5,
-              child: Center(
-                child: Image.memory(
-                  bytes,
-                  cacheWidth: 1800,
-                  errorBuilder: (_, _, _) => const Text('无法解码图片'),
-                ),
-              ),
-            )
-          : page([SelectableText(utf8.decode(bytes, allowMalformed: true))]),
-    );
-  }
 }

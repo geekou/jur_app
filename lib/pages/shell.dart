@@ -41,13 +41,45 @@ class _ShellState extends State<AppShell> {
     select(next);
   }
 
+  void openNavigation(BuildContext c, String route) {
+    final destination = switch (route) {
+      '/' || '/home' => (0, null),
+      '/cases' => (1, 0),
+      '/clients' => (1, 1),
+      '/tasks' || '/calendar-events' => (1, 2),
+      '/templates' => (1, 3),
+      '/finance' => (1, 4),
+      '/ai' => (2, null),
+      '/laws' || '/news' => (3, null),
+      '/profile' || '/me' => (4, null),
+      _ => null,
+    };
+    if (destination != null) {
+      if (destination.$1 == 3) law = route == '/news' ? 1 : 0;
+      if (destination.$2 == 2) plannerEvents = route == '/calendar-events';
+      select(destination.$1, sub: destination.$2);
+    } else if (route == '/cases/statistics') {
+      showPage(c, '案件统计', _CaseStatistics(api));
+    } else if (Uri.tryParse(route)?.pathSegments case ['cases', final id]) {
+      showPage(c, '案件详情', CaseDetail(api, id));
+    } else if (Uri.tryParse(route)?.pathSegments case ['laws', final id]) {
+      readLaw(c, api, id);
+    } else if (Uri.tryParse(route)?.pathSegments case ['clients', final id]) {
+      showPage(c, '客户详情', ClientDetail(api, id));
+    } else {
+      unawaited(notify(c, '当前 App 无法打开此站内入口：$route'));
+    }
+  }
+
   Widget mobileMenu() => PopupAnchor(
     placement: PopupPlacement.overAnchorStart,
     targetBuilder: (open) => icon(menuIcon, '展开菜单', open),
     popupBuilder: (_) {
       final cases = index == 1;
-      final titles = cases ? caseTabs : const ['法规导航', '法律资讯'];
-      final glyphs = cases ? caseIcons : const [lawIcon, mailIcon];
+      final titles = cases ? caseTabs : const ['法规导航', '法律资讯', '常用导航'];
+      final glyphs = cases
+          ? caseIcons
+          : const [lawIcon, mailIcon, _shortcutGlyph];
       return PopupMenu(
         items: [
           for (var i = 0; i < titles.length; i++)
@@ -89,12 +121,7 @@ class _ShellState extends State<AppShell> {
     if (result['resourceType'] == 'case') {
       showPage(c, '案件详情', CaseDetail(api, result['id']));
     } else {
-      guard(c, () async {
-        final info = await api.get('/clients/${result['id']}');
-        if (c.mounted) {
-          await clientForm(c, api, x: info);
-        }
-      });
+      showPage(c, '客户详情', ClientDetail(api, result['id']));
     }
   }
 
@@ -184,14 +211,14 @@ class _ShellState extends State<AppShell> {
         width = MediaQuery.sizeOf(c).width;
     final tabs = mobile
         ? mainTabs
-        : ['首页', ...caseTabs, 'AI', '法规导航', '法律资讯', '我的'];
+        : ['首页', ...caseTabs, 'AI', '法规导航', '法律资讯', '我的', '常用导航'];
     final navIndex = mobile
         ? index
         : switch (index) {
             0 => 0,
             1 => section + 1,
             2 => 6,
-            3 => 7 + law,
+            3 => law == 2 ? 10 : 7 + law,
             _ => 9,
           };
     final glyphs = [
@@ -201,10 +228,11 @@ class _ShellState extends State<AppShell> {
       lawIcon,
       mailIcon,
       personIcon,
+      _shortcutGlyph,
     ];
     final title = switch (index) {
       1 => caseTabs[section],
-      3 => law == 0 ? '法规导航' : '法律资讯',
+      3 => const ['法规导航', '法律资讯', '常用导航'][law],
       2 => 'AI 助手',
       _ => mainTabs[index],
     };
@@ -220,7 +248,10 @@ class _ShellState extends State<AppShell> {
         3 => Library(api, 'templates'),
         _ => Finance(api),
       },
-      3 => Library(api, law == 0 ? 'laws' : 'news'),
+      3 =>
+        law == 2
+            ? _NavigationPage(api, openNavigation)
+            : Library(api, law == 0 ? 'laws' : 'news'),
       4 => Profile(api, widget.user),
       _ => const SizedBox.shrink(),
     };
@@ -292,8 +323,8 @@ class _ShellState extends State<AppShell> {
                       ? null
                       : () => setState(() => expanded = !expanded),
                   onSelected: (i) {
-                    if (i == 7 || i == 8) {
-                      law = i - 7;
+                    if (i == 7 || i == 8 || i == 10) {
+                      law = i == 10 ? 2 : i - 7;
                     }
                     select(
                       i == 0
@@ -302,7 +333,7 @@ class _ShellState extends State<AppShell> {
                           ? 1
                           : i == 6
                           ? 2
-                          : i < 9
+                          : i != 9
                           ? 3
                           : 4,
                       sub: i >= 1 && i <= 5 ? i - 1 : null,
@@ -352,7 +383,7 @@ class _GlobalSearchPanelState extends State<GlobalSearchPanel> {
             children: [
               SearchField(
                 autofocus: true,
-                hintText: '搜索案件名称、案由或客户',
+                hintText: '搜索案件名称、案号、案由或客户',
                 onChanged: (value) {
                   timer?.cancel();
                   timer = Timer(const Duration(milliseconds: 250), () {
