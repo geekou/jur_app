@@ -57,7 +57,7 @@ jobs:
             command: flutter build windows --release --no-pub
             output: juriona-windows.zip
           - target: ios
-            runner: macos-15-intel
+            runner: macos-15
             command: flutter build ios --release --no-codesign --no-pub
             output: juriona-ios.zip
           - target: macos
