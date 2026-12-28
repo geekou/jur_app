@@ -42,14 +42,22 @@ _PreviewKind? _previewKind(String name, String mime) {
 }
 
 class _FilePreview extends StatefulWidget {
-  const _FilePreview(this.api, this.path, this.name, {this.mime = ''});
+  const _FilePreview(
+    this.api,
+    this.path,
+    this.name, {
+    this.mime = '',
+    this.inline = false,
+  });
   final JurionaApi api;
   final String path, name, mime;
+  final bool inline;
   @override
   State<_FilePreview> createState() => _FilePreviewState();
 }
 
-class _FilePreviewState extends State<_FilePreview> {
+class _FilePreviewState extends State<_FilePreview>
+    with AutomaticKeepAliveClientMixin {
   final cancel = CancelToken();
   late final kind = _previewKind(widget.name, widget.mime);
   late Future<void> ready = load();
@@ -57,6 +65,18 @@ class _FilePreviewState extends State<_FilePreview> {
   File? file;
   String? text;
   late final pdfController = pdf.PdfViewerController();
+  @override
+  bool get wantKeepAlive => widget.inline;
+
+  Widget layout(BuildContext c, List<Widget> children) => widget.inline
+      ? panel(
+          c,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          ),
+        )
+      : page(children);
 
   @override
   void dispose() {
@@ -129,68 +149,102 @@ class _FilePreviewState extends State<_FilePreview> {
   }
 
   @override
-  Widget build(BuildContext c) => FutureBuilder<void>(
-    future: ready,
-    builder: (_, snapshot) {
-      if (snapshot.connectionState != ConnectionState.done) {
-        return const Center(child: ActivityIndicator());
-      }
-      if (snapshot.hasError) {
-        return page([
-          heading(c, '无法预览'),
-          muted(c, explain(snapshot.error!)),
-          gap,
-          TonalButton(
-            label: '重试',
-            onPressed: () => setState(() => ready = load()),
-          ),
-          CommitButton(
-            '下载到本机',
-            () => _saveRemoteFile(
-              c,
-              widget.api,
-              widget.path,
-              widget.name,
-              widget.mime.isEmpty ? 'application/octet-stream' : widget.mime,
-            ),
-          ),
-        ]);
-      }
-      return switch (kind!) {
-        _PreviewKind.text || _PreviewKind.docx => page([
-          if (kind == _PreviewKind.docx) ...[
-            muted(c, 'DOCX 正文预览 · 完整排版请下载原文件查看'),
+  Widget build(BuildContext c) {
+    super.build(c);
+    return FutureBuilder<void>(
+      future: ready,
+      builder: (_, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return widget.inline
+              ? layout(c, [
+                  muted(c, '正在加载法规原版…'),
+                  gap,
+                  const LinearProgressIndicator(),
+                ])
+              : const Center(child: ActivityIndicator());
+        }
+        if (snapshot.hasError) {
+          return layout(c, [
+            heading(c, '无法预览'),
+            muted(c, explain(snapshot.error!)),
             gap,
-          ],
-          SelectableText(text ?? ''),
-        ]),
-        _PreviewKind.image => InteractiveViewer(
-          maxScale: 5,
-          child: Center(
-            child: Image.file(
-              file!,
-              cacheWidth: 2200,
-              errorBuilder: (_, _, _) => const Text('无法解码图片'),
+            TonalButton(
+              label: '重试',
+              onPressed: () => setState(() => ready = load()),
+            ),
+            if (!widget.inline)
+              CommitButton(
+                '下载到本机',
+                () => _saveRemoteFile(
+                  c,
+                  widget.api,
+                  widget.path,
+                  widget.name,
+                  widget.mime.isEmpty
+                      ? 'application/octet-stream'
+                      : widget.mime,
+                ),
+              ),
+          ]);
+        }
+        return switch (kind!) {
+          _PreviewKind.text || _PreviewKind.docx => layout(c, [
+            if (kind == _PreviewKind.docx) ...[
+              muted(c, 'DOCX 正文预览 · 完整排版请下载原文件查看'),
+              gap,
+            ],
+            SelectableText(text ?? ''),
+          ]),
+          _PreviewKind.image => InteractiveViewer(
+            maxScale: 5,
+            child: Center(
+              child: Image.file(
+                file!,
+                cacheWidth: 2200,
+                errorBuilder: (_, _, _) => const Text('无法解码图片'),
+              ),
             ),
           ),
+          _PreviewKind.pdf => pdfPreview(c),
+          _PreviewKind.video || _PreviewKind.audio => _MediaPreview(
+            file!,
+            video: kind == _PreviewKind.video,
+          ),
+        };
+      },
+    );
+  }
+
+  Widget pdfPreview(BuildContext c) {
+    Widget viewer(pdf.PdfViewerController? controller) => material.Material(
+      child: pdf.PdfViewer.file(
+        file!.path,
+        controller: controller,
+        params: pdf.PdfViewerParams(
+          errorBannerBuilder: (_, _, _, _) =>
+              const Center(child: Text('无法打开 PDF，文件可能已加密或损坏')),
         ),
-        _PreviewKind.pdf => material.Material(
-          child: pdf.PdfViewer.file(
-            file!.path,
-            controller: pdfController,
-            params: pdf.PdfViewerParams(
-              errorBannerBuilder: (_, _, _, _) =>
-                  const Center(child: Text('无法打开 PDF，文件可能已加密或损坏')),
-            ),
+      ),
+    );
+    if (!widget.inline) return viewer(pdfController);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        heading(
+          c,
+          '法规原版 · PDF',
+          TonalButton(
+            label: '全屏阅读',
+            onPressed: () => showPage(c, '法规原版', viewer(null)),
           ),
         ),
-        _PreviewKind.video || _PreviewKind.audio => _MediaPreview(
-          file!,
-          video: kind == _PreviewKind.video,
+        SizedBox(
+          height: (MediaQuery.sizeOf(c).height * .7).clamp(300.0, 760.0),
+          child: viewer(pdfController),
         ),
-      };
-    },
-  );
+      ],
+    );
+  }
 }
 
 Future<void> _removePreview(Directory dir) async {

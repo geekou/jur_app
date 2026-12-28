@@ -52,15 +52,49 @@ Future<void> _settlePreview(WidgetTester t, bool Function() ready) async {
 }
 
 class _WorkflowApi extends Stub {
-  _WorkflowApi({this.originalFormat = 'docx'});
+  _WorkflowApi({
+    this.originalFormat = 'docx',
+    this.originalStatus = 'ready',
+    this.admin = false,
+  });
   final String originalFormat;
-  final lawOffsets = <int>[];
+  final bool admin;
+  String originalStatus;
+  int originalRequests = 0, contentRequests = 0;
+  int syncStatusRequests = 0;
+  final syncRequests = <Json>[];
+  Json syncState = {
+    'localTotal': 82,
+    'latestJob': {
+      'jobId': 'previous-sync',
+      'status': 'failed',
+      'lastSyncedPage': 3,
+      'canResume': true,
+      'progress': {
+        'q': '合同',
+        'pageSize': 20,
+        'nextPage': 4,
+        'pagesSynced': 3,
+        'synced': 60,
+        'total': 120,
+      },
+      'errorMessage': '官网暂时不可用',
+    },
+  };
+  final lawQueries = <Json>[];
   final financeQueries = <Json>[];
   final savedCases = <Json>[];
   final year = DateTime.now().toUtc().add(const Duration(hours: 8)).year;
 
   @override
+  Future<Json?> restore() async => {
+    ...?await super.restore(),
+    'isAdmin': admin,
+  };
+
+  @override
   Future<Json> get(String path, [Json? query]) async => switch (path) {
+    '/admin/laws/sync/status' => _syncStatus(),
     '/dashboard' => {
       ...await super.get(path),
       'upcomingHearings': [
@@ -101,26 +135,39 @@ class _WorkflowApi extends Stub {
       'expense': '30.00',
       'balance': '70.00',
     },
-    '/laws' => _catalog(query!['offset'] as int),
+    '/laws' => _catalog(query!),
     '/laws/law' => {
       'id': 'law',
       'title': '测试法规',
-      'original': {'format': originalFormat, 'status': 'ready'},
+      'sourceUrl': 'https://flk.npc.gov.cn/',
+      'original': {'format': originalFormat, 'status': originalStatus},
     },
     _ => await super.get(path, query),
   };
 
-  Json _catalog(int offset) {
-    lawOffsets.add(offset);
+  Json _syncStatus() {
+    syncStatusRequests++;
+    return syncState;
+  }
+
+  Json _catalog(Json query) {
+    lawQueries.add({...query});
+    final offset = query['offset'] as int;
+    final type = query['documentType'];
     return {
       'items': [
         {
           'id': offset == 0 ? 'law' : 'other',
-          'title': offset == 0 ? '测试法规' : '下一页法规',
+          'title': type == '行政法规'
+              ? '测试条例'
+              : offset == 0
+              ? '测试法规'
+              : '下一页法规',
+          'documentType': type ?? '法律',
           'validityStatus': 'in_force',
         },
       ],
-      'hasMore': offset == 0,
+      'hasMore': type == null && offset == 0,
     };
   }
 
@@ -165,10 +212,26 @@ class _WorkflowApi extends Stub {
       savedCases.add(data as Json);
       return {'id': 'new-case'};
     }
+    if (method == 'POST' && path == '/laws/law/download') {
+      originalRequests++;
+      originalStatus = 'ready';
+      return {'status': 'queued', 'jobId': 'original-job'};
+    }
+    if (method == 'POST' && path == '/admin/laws/sync/batch') {
+      syncRequests.add(data as Json);
+      final job = {
+        'jobId': 'resumed-sync',
+        'status': 'queued',
+        'progress': {'nextPage': 4},
+      };
+      syncState = {...syncState, 'latestJob': job};
+      return job;
+    }
     expect(
       (method, path, type),
       ('GET', '/laws/law/content', ResponseType.stream),
     );
+    contentRequests++;
     if (originalFormat == 'pdf') {
       final buffer = StringBuffer('%PDF-1.4\n');
       final offsets = <int>[];
@@ -306,44 +369,145 @@ void main() {
     );
   });
 
-  testWidgets('法规目录分页并在应用内预览受保护的 DOCX 原版', (t) async {
+  testWidgets('法规目录分页，首次打开详情自动下载并在原文链接下显示 DOCX', (t) async {
     _usePreviewDirectory();
-    final api = _WorkflowApi();
+    final api = _WorkflowApi(originalStatus: 'not_downloaded');
     await _start(t, api);
     await _sidebar(t, 7);
-    expect(find.text('现行有效'), findsOneWidget);
-    await t.tap(find.text('加载更多法规'));
+    expect(find.text('法律 · 现行有效'), findsOneWidget);
+    await t.tap(find.text('下一页'));
     await t.pumpAndSettle();
-    expect(api.lawOffsets, [0, 1]);
+    expect(api.lawQueries.map((query) => query['offset']), [0, 10]);
+    expect(find.text('第 2 页'), findsOneWidget);
     expect(find.text('下一页法规'), findsOneWidget);
-    await t.tap(find.text('测试法规'));
+    expect(find.text('测试法规'), findsNothing);
+    expect(
+      t.widget<TonalButton>(find.widgetWithText(TonalButton, '下一页')).onPressed,
+      isNull,
+    );
+    await t.tap(find.text('上一页'));
     await t.pumpAndSettle();
-    await t.tap(find.text('预览原版 DOCX'));
+    expect(find.text('第 1 页'), findsOneWidget);
+    expect(api.lawQueries.last['offset'], 0);
+    await t.tap(find.text('测试法规'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    expect(api.originalRequests, 1);
+    expect(find.text('正在准备法规原版…'), findsOneWidget);
+    await t.pump(const Duration(seconds: 3));
     final text = find.text('法规原版正文');
     await _settlePreview(t, () => text.evaluate().isNotEmpty);
     expect(text, findsOneWidget);
+    expect(
+      t.getTopLeft(text).dy,
+      greaterThan(t.getBottomLeft(find.text('查看原文')).dy),
+    );
+    expect(api.originalRequests, 1);
+    expect(api.contentRequests, 1);
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('返回'));
     await t.pumpAndSettle();
   });
 
-  testWidgets('法规原版 PDF 可在应用内渲染', (t) async {
+  testWidgets('已有 PDF 自动嵌入详情，不重复创建下载任务', (t) async {
     _usePreviewDirectory();
-    await _start(t, _WorkflowApi(originalFormat: 'pdf'));
+    final api = _WorkflowApi(originalFormat: 'pdf');
+    await _start(t, api);
     await _sidebar(t, 7);
     await t.tap(find.text('测试法规'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('预览原版 PDF'));
     final viewer = find.byType(PdfViewer);
     bool ready() =>
         viewer.evaluate().isNotEmpty &&
         t.widget<PdfViewer>(viewer).controller?.isReady == true;
     await _settlePreview(t, ready);
     expect(t.widget<PdfViewer>(viewer).controller?.pageCount, 1);
+    expect(find.text('法规详情'), findsOneWidget);
+    expect(
+      t.getTopLeft(viewer).dy,
+      greaterThan(t.getBottomLeft(find.text('查看原文')).dy),
+    );
+    expect(api.originalRequests, 0);
+    expect(api.contentRequests, 1);
     expect(t.takeException(), isNull);
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('返回'));
     await t.pumpAndSettle();
+  });
+
+  testWidgets('没有可下载的法规原版时保留官网入口，不创建任务', (t) async {
+    final api = _WorkflowApi(originalStatus: 'unavailable');
+    await _start(t, api);
+    await _sidebar(t, 7);
+    await t.tap(find.text('测试法规'));
+    await t.pumpAndSettle();
+    expect(find.text('查看原文'), findsOneWidget);
+    expect(find.text('暂无可下载的官方原版。'), findsOneWidget);
+    expect(api.originalRequests, 0);
+    expect(api.contentRequests, 0);
+  });
+
+  testWidgets('切换法规类别重置分页，并与搜索词一起发送给服务器', (t) async {
+    final api = _WorkflowApi();
+    await _start(t, api);
+    await _sidebar(t, 7);
+    await t.tap(find.text('下一页'));
+    await t.pumpAndSettle();
+    expect(api.lawQueries.last['offset'], 10);
+    final control = find.byType(SegmentedControl<String>);
+    t.widget<SegmentedControl<String>>(control).onChanged('行政法规');
+    await t.pumpAndSettle();
+    expect(api.lawQueries.last, {
+      'q': '',
+      'documentType': '行政法规',
+      'limit': 10,
+      'offset': 0,
+    });
+    expect(find.text('第 1 页'), findsOneWidget);
+    expect(find.text('测试条例'), findsOneWidget);
+    expect(find.text('下一页法规'), findsNothing);
+    await t.enterText(find.byType(EditableText), '民法典');
+    await t.pump(const Duration(milliseconds: 350));
+    await t.pumpAndSettle();
+    expect(api.lawQueries.last, {
+      'q': '民法典',
+      'documentType': '行政法规',
+      'limit': 10,
+      'offset': 0,
+    });
+    t.widget<SegmentedControl<String>>(control).onChanged('');
+    await t.pumpAndSettle();
+    expect(api.lawQueries.last, {'q': '民法典', 'limit': 10, 'offset': 0});
+  });
+
+  testWidgets('打开法规同步页读取服务器进度，并用旧参数从下一页续跑', (t) async {
+    final api = _WorkflowApi(admin: true);
+    await _start(t, api);
+    await _sidebar(t, 7);
+    await t.tap(find.text('同步国家法律法规数据库'));
+    await t.pumpAndSettle();
+    expect(api.syncStatusRequests, 1);
+    expect(find.text('已入库 82 个法规版本'), findsOneWidget);
+    expect(find.text('本次已处理 3 页 · 60 / 120 条'), findsOneWidget);
+    expect(find.text('最后成功页：第 3 页'), findsOneWidget);
+    expect(find.text('官网暂时不可用'), findsOneWidget);
+    await t.tap(find.text('从第 4 页继续同步'));
+    await t.pumpAndSettle();
+    expect(api.syncRequests.single, {'q': '合同', 'page': 4, 'pageSize': 20});
+    expect(find.text('任务编号：resumed-sync'), findsOneWidget);
+    expect(find.text('发起目录同步'), findsNothing);
+    api.syncState = {
+      'localTotal': 102,
+      'latestJob': {
+        'jobId': 'resumed-sync',
+        'status': 'completed',
+        'lastSyncedPage': 4,
+        'canResume': false,
+      },
+    };
+    await t.pump(const Duration(seconds: 4));
+    await t.pumpAndSettle();
+    expect(find.text('已入库 102 个法规版本'), findsOneWidget);
+    expect(find.text('同步完成'), findsOneWidget);
   });
 
   testWidgets('移动端从法规菜单打开常用导航并跳转到案件管理', (t) async {
